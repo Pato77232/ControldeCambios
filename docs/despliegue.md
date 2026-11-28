@@ -10,7 +10,7 @@ Esta aplicación necesita:
 
 ## Opción recomendada: Railway
 
-Railway construye el `Dockerfile` del repositorio, ofrece HTTPS y permite montar un volumen persistente. El archivo `railway.json` ya configura la construcción y la comprobación de salud. Railway funciona con créditos: revisa el plan vigente y cuánto consume el servicio antes de dejarlo encendido.
+Railway construye el `Dockerfile` del repositorio (que no usa la instrucción `VOLUME`, prohibida en Railway), ofrece HTTPS y permite montar un volumen persistente. El archivo `railway.json` ya configura la construcción y la comprobación de salud. Railway funciona con créditos: revisa el plan vigente y cuánto consume el servicio antes de dejarlo encendido.
 
 1. Entra en [railway.com](https://railway.com) con tu cuenta de GitHub y elige **New Project → Deploy from GitHub repo → Pato77232/ControldeCambios**. Selecciona la rama `feature/control-cambios-completo`, o `main` cuando la fusionen.
 2. En el servicio, abre **Settings → Volumes → New Volume** y móntalo en **`/data`**.
@@ -24,6 +24,7 @@ Railway construye el `Dockerfile` del repositorio, ofrece HTTPS y permite montar
    | `APP_URL` | La dirección pública, por ejemplo `https://control-cambios.up.railway.app` |
    | `GITHUB_REPO` | `pato77232/ProyectoBusesUTA` |
    | `GITHUB_TOKEN` | Tu token fine-grained (no lo subas al repositorio) |
+   | `RAILWAY_RUN_UID` | `0` (Railway monta el volumen como root; sin esto la aplicación no puede escribir en `/data`) |
 
    `PORT` lo asigna Railway y la aplicación lo respeta. `DB_PATH` y `DEMO_DB_PATH` ya apuntan a `/data` desde el `Dockerfile`.
 4. En **Settings → Networking → Generate Domain** obtienes la URL pública. Ponla en `APP_URL` y vuelve a desplegar.
