@@ -16,10 +16,10 @@ COPY js ./js
 COPY css ./css
 COPY index.html wireframe.html ./
 
-# Los datos (bases SQLite y adjuntos) viven en /data, que se monta como volumen.
+# Los datos (bases SQLite y adjuntos) viven en /data. El volumen se monta desde fuera
+# (docker-compose o el panel del hosting): Railway rechaza la instrucción VOLUME.
 RUN mkdir -p /data && chown -R node:node /data
 USER node
-VOLUME ["/data"]
 EXPOSE 3000
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
