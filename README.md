@@ -4,7 +4,7 @@ Aplicación académica de la asignatura **Manejo y Configuración del Software**
 
 Esta aplicación administra las solicitudes; no implementa funciones de BusesUTA como la compra de boletos o los pagos. Es una simulación académica sustentada en buenas prácticas de ACS e ITIL, no una implementación certificada de esos marcos.
 
-El documento [docs/proceso-acs.md](docs/proceso-acs.md) contiene el proceso ACS, la relación teoría–funcionalidad, el diagrama de estados, la matriz de permisos, el diccionario de datos, las decisiones técnicas y la guía de demostración. La guía del equipo para implementar un cambio desde su asignación hasta el cierre está en [docs/guia-implementacion.md](docs/guia-implementacion.md).
+El documento [docs/proceso-acs.md](docs/proceso-acs.md) contiene el proceso ACS, la relación teoría–funcionalidad, el diagrama de estados, la matriz de permisos, el diccionario de datos, las decisiones técnicas y la guía de demostración. La guía de uso de la aplicación para el equipo está en [docs/guia-uso.md](docs/guia-uso.md), y la guía para implementar un cambio desde su asignación hasta el cierre, en [docs/guia-implementacion.md](docs/guia-implementacion.md).
 
 ## Tecnologías
 
