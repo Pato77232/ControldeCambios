@@ -40,7 +40,7 @@ function catalog() {
 function pullBody(r) {
   return [`Cambio **${r.id}** autorizado por el CCC en el Sistema de Control de Cambios.`, r.github?.issue ? `\nRefs #${r.github.issue.number}` : '', `\n**Módulos:** ${(r.modules || []).join(', ')}`, `\n### Cambio solicitado\n${r.description || ''}`, r.acceptanceCriteria?.length ? `\n### Criterios de aceptación\n${r.acceptanceCriteria.map(c => `- [ ] ${c}`).join('\n')}` : ''].join('\n');
 }
-function createApp({ filename = process.env.DB_PATH || path.join(__dirname, 'data', 'changeflow.sqlite'), seedPassword = process.env.SEED_PASSWORD, secureCookies = process.env.COOKIE_SECURE === 'true', initialUsers, github = createGithub({ repo: process.env.GITHUB_REPO, token: process.env.GITHUB_TOKEN, apiUrl: process.env.GITHUB_API_URL }), appUrl = process.env.APP_URL || '', trustProxy = process.env.TRUST_PROXY === 'true' } = {}) {
+function createApp({ filename = process.env.DB_PATH || path.join(__dirname, 'data', 'changeflow.sqlite'), seedPassword = process.env.SEED_PASSWORD, secureCookies = process.env.COOKIE_SECURE === 'true', initialUsers, github = createGithub({ repo: process.env.GITHUB_REPO, token: process.env.GITHUB_TOKEN, apiUrl: process.env.GITHUB_API_URL, developBranch: process.env.GITHUB_DEVELOP_BRANCH }), appUrl = process.env.APP_URL || '', trustProxy = process.env.TRUST_PROXY === 'true' } = {}) {
   const db = openDatabase(filename);
   try { seedUsers(db, seedPassword, initialUsers); } catch (e) { db.close(); throw e; }
   const loginLimit = limiter(10, 15 * 60 * 1000), publicLimit = limiter(20, 60 * 60 * 1000), trackLimit = limiter(30, 60 * 60 * 1000);
@@ -174,11 +174,16 @@ function createApp({ filename = process.env.DB_PATH || path.join(__dirname, 'dat
             data[S.GITHUB_RESULT] = await github.verify(ref.kind, ref.value, ref.url);
           } else if (name === 'branch') {
             // Permisos y estado se comprueban antes de crear nada en GitHub.
+            // Git Flow: feature/ sale de develop y hotfix/ de la rama principal. Si el repositorio no tiene
+            // develop, las features también salen de la principal.
             const status = github.configured ? await github.status() : null;
-            data.base = status?.defaultBranch || 'main';
+            const main = status?.defaultBranch || 'main';
             data.create = github.canIssue();
-            const current = S.preflight(db, id, user, name, data), input = S.branchInput(current, data);
-            const result = input.create ? await github.createBranch(input.name, input.base) : await github.verify('Rama', input.name);
+            const current = S.preflight(db, id, user, name, data);
+            const develop = github.developBranch;
+            data.base = current.evaluation?.itilType === 'Emergencia' || !github.configured || (await github.verify('Rama', develop)).status === 'no encontrada' ? main : develop;
+            const input = S.branchInput(current, data);
+            const result = input.create ? await github.createBranch(input.name, input.base, { movableFrom: main }) : await github.verify('Rama', input.name);
             if (input.create && !result.ok) fail(result.status === 'sin configurar' ? 409 : 400, result.message, 'name');
             if (!input.create && result.status === 'no encontrada') fail(400, `La rama «${input.name}» no existe en ${github.repo}. Créala con ese nombre (el token no permite crearla).`, 'name');
             data[S.GITHUB_RESULT] = result;

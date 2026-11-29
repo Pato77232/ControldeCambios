@@ -58,10 +58,12 @@ Revisa los planes aprobados, marca que leíste las condiciones del CCC (si las h
 
 ### Paso 2 · Rama de trabajo
 
-Escribe una descripción corta, por ejemplo `estado-buses`, y marca **Crear la rama en GitHub**. El sistema crea la rama desde `main` con el prefijo según el tipo:
+Escribe una descripción corta, por ejemplo `estado-buses`, y marca **Crear la rama en GitHub**. El sistema sigue Git Flow:
 
-- Normal y estándar: `feature/CRF-000001-estado-buses`
-- Emergencia: `hotfix/CRF-000049-reemplazo-bus`
+- Normal y estándar: `feature/CRF-000001-estado-buses`, creada desde **`develop`**; su PR va hacia `develop`.
+- Emergencia: `hotfix/CRF-000049-reemplazo-bus`, creada desde **`main`**; su PR va hacia `main`.
+
+Si una rama se creó antes desde `main` por error y todavía no tiene commits, vuelve a registrarla con el mismo nombre en este paso: el sistema la mueve a `develop`.
 
 Luego, en tu copia de BusesUTA:
 
@@ -96,7 +98,7 @@ Los commits **no se registran a mano**: el sistema los lee de la rama en GitHub.
 
 ### Paso 4 · Pull request
 
-Con los commits ya subidos, pulsa **Crear en GitHub**. El sistema abre el PR de tu rama hacia `main`, con `Refs #N` a la issue. También puedes registrar uno que ya hayas creado; el sistema verifica que vaya de tu rama a `main`.
+Con los commits ya subidos, pulsa **Crear en GitHub**. El sistema abre el PR de tu rama hacia su base (`develop` en una feature, `main` en un hotfix), con `Refs #N` a la issue. También puedes registrar uno que ya hayas creado; el sistema verifica que vaya de tu rama a esa base.
 
 **No fusiones el PR todavía.** Se fusiona después de que las pruebas pasen y la revisión sea «Conforme» (paso 7).
 
@@ -159,6 +161,9 @@ Con la revisión «Conforme»:
    - **Resumen del trabajo** y evidencias.
    - **Versión resultante:** en las emergencias se toma del tag; en las demás es opcional.
 3. Al cerrar, la issue de GitHub se cierra sola: como *completada* si el resultado fue exitoso.
+4. **Solo en un hotfix:** después de fusionarlo en `main`, lleva ese cambio también a `develop` (un PR de `main` hacia `develop`) para que las features siguientes lo incluyan.
+
+Las features llegan a `main` cuando el equipo prepara una versión (`release/x.y.z` desde `develop`), como ya se hace en BusesUTA.
 
 Si el cambio rompe algo después de fusionar, ejecuta el **plan de backout** de la ficha (revertir el commit de fusión con `git revert -m 1 <sha>`, revertir la migración si la hubo y volver a desplegar). Después regístralo con **Registrar backout**. El sistema solo documenta la reversión; no restaura código ni datos.
 
@@ -172,7 +177,7 @@ Si el cambio rompe algo después de fusionar, ejecuta el **plan de backout** de 
 ## 7. Resumen rápido
 
 ```text
-Asignada → Iniciar → Rama (GitHub) → commits + actividades + módulos → PR (sin fusionar)
+Asignada → Iniciar → Rama (feature desde develop / hotfix desde main) → commits + actividades + módulos → PR (sin fusionar)
 → [tag si es emergencia] → Enviar a pruebas → pruebas (compañero) → revisión (compañero)
 → fusionar PR → Cerrar solicitud
 ```

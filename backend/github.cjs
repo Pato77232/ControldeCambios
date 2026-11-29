@@ -11,8 +11,9 @@
 const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const STATUS_LABEL_PREFIX = 'estado: ';
 
-function createGithub({ repo = '', token = '', apiUrl = 'https://api.github.com', fetchImpl = globalThis.fetch, timeoutMs = 8000 } = {}) {
+function createGithub({ repo = '', token = '', apiUrl = 'https://api.github.com', developBranch = 'develop', fetchImpl = globalThis.fetch, timeoutMs = 8000 } = {}) {
   repo = String(repo || '').trim();
+  developBranch = String(developBranch || 'develop').trim();
   const configured = REPO_RE.test(repo);
   const base = String(apiUrl || 'https://api.github.com').replace(/\/+$/, '');
   let statusCache = null;
@@ -78,11 +79,25 @@ function createGithub({ repo = '', token = '', apiUrl = 'https://api.github.com'
   }
 
   // Crea la rama de trabajo desde la rama base (o confirma que ya existe).
-  async function createBranch(name, base) {
+  const headRef = branch => call(`${repoPath}/git/ref/heads/${branch.split('/').map(encodeURIComponent).join('/')}`);
+  // movableFrom: si la rama ya existe, sigue exactamente en la punta de esa otra rama (se creó desde la base
+  // equivocada y no tiene trabajo propio) y la base correcta es distinta, se mueve a la base correcta.
+  async function createBranch(name, base, { movableFrom } = {}) {
     if (!configured || !token) return { checked: false, ok: false, status: 'sin configurar', message: 'Para crear ramas configura GITHUB_REPO y GITHUB_TOKEN.', at: at() };
     const existing = await call(`${repoPath}/branches/${encodeURIComponent(name)}`);
-    if (existing.status === 200) return { checked: true, ok: true, created: false, status: 'verificada', message: `La rama ya existía en ${repo}.`, details: { sha: existing.data.commit?.sha, url: `https://github.com/${repo}/tree/${name}` }, at: at() };
-    const ref = await call(`${repoPath}/git/ref/heads/${base.split('/').map(encodeURIComponent).join('/')}`);
+    const ref = await headRef(base);
+    if (existing.status === 200) {
+      const sha = existing.data.commit?.sha, url = `https://github.com/${repo}/tree/${name}`;
+      if (movableFrom && movableFrom !== base && ref.status === 200 && sha !== ref.data.object?.sha) {
+        const from = await headRef(movableFrom);
+        if (from.status === 200 && from.data.object?.sha === sha) {
+          const moved = await call(`${repoPath}/git/refs/heads/${name.split('/').map(encodeURIComponent).join('/')}`, { method: 'PATCH', body: { sha: ref.data.object.sha, force: true } });
+          if (moved.status === 200) return { checked: true, ok: true, created: false, moved: true, status: 'verificada', message: `La rama se había creado desde ${movableFrom} sin cambios propios; se movió a ${base}.`, details: { sha: ref.data.object.sha, url }, at: at() };
+          return { ...failure(moved, `La rama ya existe desde ${movableFrom} y no se pudo mover a ${base}.`), field: 'name', at: at() };
+        }
+      }
+      return { checked: true, ok: true, created: false, status: 'verificada', message: `La rama ya existía en ${repo}.`, details: { sha, url }, at: at() };
+    }
     if (ref.status !== 200) return { ...failure(ref, `La rama base «${base}» no existe en ${repo}.`), field: 'base', at: at() };
     const created = await call(`${repoPath}/git/refs`, { method: 'POST', body: { ref: `refs/heads/${name}`, sha: ref.data.object?.sha } });
     if (created.status === 201) return { checked: true, ok: true, created: true, status: 'verificada', message: `Rama creada en ${repo} desde ${base}.`, details: { sha: ref.data.object?.sha, url: `https://github.com/${repo}/tree/${name}` }, at: at() };
@@ -136,7 +151,7 @@ function createGithub({ repo = '', token = '', apiUrl = 'https://api.github.com'
     if (statusCache && Date.now() - statusCache.time < 60000) return statusCache.value;
     const res = await call(repoPath);
     const value = res.status === 200
-      ? { configured: true, repo, reachable: true, private: res.data.private, defaultBranch: res.data.default_branch, url: res.data.html_url, tokenConfigured: !!token, canCreateIssues: !!token && res.data.has_issues !== false && (res.data.permissions ? !!(res.data.permissions.push || res.data.permissions.triage || res.data.permissions.maintain || res.data.permissions.admin) : true), issuesEnabled: res.data.has_issues !== false, message: `Conectado a ${repo}.` }
+      ? { configured: true, repo, reachable: true, private: res.data.private, defaultBranch: res.data.default_branch, developBranch, url: res.data.html_url, tokenConfigured: !!token, canCreateIssues: !!token && res.data.has_issues !== false && (res.data.permissions ? !!(res.data.permissions.push || res.data.permissions.triage || res.data.permissions.maintain || res.data.permissions.admin) : true), issuesEnabled: res.data.has_issues !== false, message: `Conectado a ${repo}.` }
       : { configured: true, repo, reachable: false, tokenConfigured: !!token, canCreateIssues: false, message: failure(res, `El repositorio ${repo} no existe o es privado (configura GITHUB_TOKEN).`).message };
     statusCache = { time: Date.now(), value };
     return value;
@@ -189,7 +204,7 @@ function createGithub({ repo = '', token = '', apiUrl = 'https://api.github.com'
     }
     return { ok: !warning, issue: issueRef(update.data), message: `Issue #${issue.number} sincronizada (${statusLabel(r.status)}).${warning}` };
   }
-  return { configured, repo, verify, status, createIssue, syncIssue, createBranch, createPull, createTag, listCommits, canIssue: () => configured && !!token };
+  return { configured, repo, developBranch, verify, status, createIssue, syncIssue, createBranch, createPull, createTag, listCommits, canIssue: () => configured && !!token };
 }
 // Comentario para la issue a partir del último evento del historial (sin datos personales del solicitante).
 const MILESTONES = ['Rama de trabajo', 'Pull request', 'Publicación de versión', 'Recepción del CRF', 'Inicio del análisis', 'Solicitud de información adicional', 'Respuesta del iniciador', 'Planificación completada', 'Aprobación', 'Aprobación condicionada', 'Rechazo', 'Reevaluación', 'Asignación', 'Reasignación', 'Inicio de implementación', 'Inicio de correcciones', 'Envío a pruebas', 'Resultado de pruebas', 'Revisión postimplementación', 'Cierre', 'Cierre administrativo', 'Reapertura', 'Decisión de alcance'];

@@ -24,6 +24,7 @@ Railway construye el `Dockerfile` del repositorio (que no usa la instrucción `V
    | `APP_URL` | La dirección pública, por ejemplo `https://control-cambios.up.railway.app` |
    | `GITHUB_REPO` | `pato77232/ProyectoBusesUTA` |
    | `GITHUB_TOKEN` | Tu token fine-grained (no lo subas al repositorio) |
+   | `GITHUB_DEVELOP_BRANCH` | Opcional; `develop` por defecto. Rama de la que salen las `feature/` |
    | `RAILWAY_RUN_UID` | `0` (Railway monta el volumen como root; sin esto la aplicación no puede escribir en `/data`) |
 
    `PORT` lo asigna Railway y la aplicación lo respeta. `DB_PATH` y `DEMO_DB_PATH` ya apuntan a `/data` desde el `Dockerfile`.
