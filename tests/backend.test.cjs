@@ -633,10 +633,12 @@ test('GitHub: issue al aprobar, asignación, rama y PR del cambio, y verificaci�
     await t.edwin.ok(hf, 'module-change', { module: 'Reservas y pasajeros', operation: 'Modificación', description: 'Pagos.' });
     await t.edwin.ok(hf, 'activity', { description: 'Corrección del pago', hours: 1 });
     await t.edwin.ok(hf, 'send-to-tests');
-    await t.pablo.ok(hf, 'test', { name: 'Pagar', expected: 'OK', obtained: 'OK', status: 'Superada' });
-    await t.pablo.ok(hf, 'finish-tests', { outcome: 'Todas superadas' });
-    const hconf = (await t.pablo.call(`/api/requests/${hf}`)).data;
-    const reviewed = await t.pablo.ok(hf, 'review', { summary: 'Hotfix conforme.', rolloutCompliance: 'Cumplido', criteria: hconf.reviewCriteria.map(() => ({ met: true })), conditions: (hconf.request.decisions.at(-1).conditions || []).map(c => ({ id: c.id, met: true })), recommendation: 'Cerrar.', decision: 'Conforme' });
+    // El CCC (David) también puede ejecutar las pruebas y la revisión como verificación independiente.
+    const ccTest = await t.david.ok(hf, 'test', { name: 'Pagar', expected: 'OK', obtained: 'OK', status: 'Superada' });
+    assert.equal(ccTest.tests.at(-1).responsible, 'David'); assert.equal(ccTest.tests.at(-1).independent, true);
+    await t.david.ok(hf, 'finish-tests', { outcome: 'Todas superadas' });
+    const hconf = (await t.david.call(`/api/requests/${hf}`)).data;
+    const reviewed = await t.david.ok(hf, 'review', { summary: 'Hotfix conforme.', rolloutCompliance: 'Cumplido', criteria: hconf.reviewCriteria.map(() => ({ met: true })), conditions: (hconf.request.decisions.at(-1).conditions || []).map(c => ({ id: c.id, met: true })), recommendation: 'Cerrar.', decision: 'Conforme' });
     assert.equal(reviewed.status, 'Cerrada'); assert.equal(reviewed.closure.resultingVersion, '1.2.1');
     // Un responsable sin acceso al repositorio no bloquea la sincronización: se informa.
     const other = (await t.leslie.call('/api/requests', 'POST', devCrf({ title: 'Otro cambio' }))).data.request.id;

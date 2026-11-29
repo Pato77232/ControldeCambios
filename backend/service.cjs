@@ -522,7 +522,7 @@ function sendToTests(db, r, user, data) {
   transition(db, r, user, 'En pruebas', 'Envío a pruebas', str(data, 'note', { max: 2000 }) || `Ronda ${round.n} lista para pruebas.`);
 }
 function testAction(db, r, user, data) {
-  if (!isDev(user)) fail(403, 'Las pruebas las registran los desarrolladores.');
+  if (!isDev(user) && !isCCC(user)) fail(403, 'Las pruebas las registran los desarrolladores o el CCC.');
   requireState(r, ['En pruebas']);
   const status = pick(data.status, C.TEST_STATES, 'un estado de prueba', { field: 'status' });
   const t = { id: `PRB-${r.tests.length + 1}`, round: currentRound(r).n, name: str(data, 'name', { required: true, max: 200, label: 'Nombre de la prueba' }), description: str(data, 'description', { max: 2000 }), criterion: str(data, 'criterion', { max: 2000 }), expected: str(data, 'expected', { required: true, max: 2000, label: 'Resultado esperado' }), obtained: str(data, 'obtained', { required: ['Superada', 'Fallida', 'Bloqueada'].includes(status), max: 2000, label: 'Resultado obtenido' }), status, date: now(), responsible: user.name, responsibleId: user.id, independent: currentAssignment(r)?.developerId !== user.id, evidence: str(data, 'evidence', { max: 1000 }), observations: str(data, 'observations', { max: 2000 }) };
@@ -536,7 +536,7 @@ function latestTests(r, round) {
   return [...map.values()];
 }
 function finishTests(db, r, user, data) {
-  if (!isDev(user)) fail(403, 'Las pruebas las registran los desarrolladores.');
+  if (!isDev(user) && !isCCC(user)) fail(403, 'Las pruebas las registran los desarrolladores o el CCC.');
   requireState(r, ['En pruebas']);
   const round = currentRound(r).n, latest = latestTests(r, round);
   const outcome = pick(data.outcome, C.TEST_OUTCOMES, 'un resultado de pruebas', { field: 'outcome' });
@@ -568,7 +568,7 @@ function backoutAction(db, r, user, data) {
 }
 function reviewCriteria(r) { return [...new Set([...(r.acceptanceCriteria || []), ...(r.evaluation?.testCriteria || [])])]; }
 function reviewAction(db, r, user, data) {
-  if (!isDev(user)) fail(403, 'La revisión postimplementación la registra un desarrollador.');
+  if (!isDev(user) && !isCCC(user)) fail(403, 'La revisión postimplementación la registra un desarrollador o el CCC.');
   requireState(r, ['En revisión']);
   const criteria = reviewCriteria(r), auth = currentAuthorization(r);
   const rawCriteria = Array.isArray(data.criteria) ? data.criteria : [];
