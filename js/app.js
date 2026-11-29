@@ -94,6 +94,12 @@ function bindMarkdown() {
 }
 // Mismo formato de rama que el servidor: identificador-titulo-descripcionCorta.
 const slug = v => String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+// Hasta que el CCC clasifica el CRF en su ficha, el panel muestra la propuesta del desarrollador marcada como «propuesto».
+const itilOf = r => r.evaluation?.itilType || r.proposedItilType || '';
+const priorityOf = r => r.priority || r.proposedPriority || '';
+const proposedTag = '<small class="hint proposed-tag" title="Propuesto por el solicitante; el CCC lo confirma en su ficha">propuesto</small>';
+const itilCell = r => r.evaluation?.itilType ? esc(r.evaluation.itilType) : r.proposedItilType ? `${esc(r.proposedItilType)} ${proposedTag}` : '—';
+const priorityCell = r => r.priority ? priority(r.priority) : r.proposedPriority ? `${priority(r.proposedPriority)} ${proposedTag}` : priority('');
 const branchPrefix = r => `${CAT.BRANCH_PREFIX[r.evaluation?.itilType] || 'feature'}/${r.id}-`;
 
 // ---------- API ----------
@@ -332,7 +338,7 @@ function requestRows(requests) {
   return table(['Código', 'Solicitud', 'Módulo', 'Solicitante', 'Fecha', 'Tipo ITIL', 'Prioridad', 'Estado', ''], requests.map(r => [
     `<a class="code" href="#detalle/${esc(r.id)}">${esc(r.id)}</a>${r.legacyCode ? `<small class="hint">antes ${esc(r.legacyCode)}</small>` : ''}`,
     `<a class="request-title" href="#detalle/${esc(r.id)}">${esc(r.title)}</a><span class="request-type">${r.requesterType === 'usuario' ? 'Usuario final' : 'Desarrollador'}</span>`,
-    esc((r.modules || [r.module]).join(', ')), esc(r.name), dateLabel(r.date), esc(r.evaluation?.itilType || '—'), priority(r.priority), badge(r.status),
+    esc((r.modules || [r.module]).join(', ')), esc(r.name), dateLabel(r.date), itilCell(r), priorityCell(r), badge(r.status),
     `<a class="icon-btn" href="#detalle/${esc(r.id)}" aria-label="Ver ${esc(r.id)}" title="Ver detalle">${icon('eye')}</a>`
   ]), 'No hay solicitudes que coincidan.');
 }
@@ -386,7 +392,7 @@ function listing() {
     <button class="btn" id="clear-filters">Limpiar</button></div><div id="list-results" aria-live="polite"></div></section>`;
   const refresh = () => {
     const q = filter.search.trim().toLocaleLowerCase('es');
-    const matches = [...store.requests].reverse().filter(r => (!q || `${r.id} ${r.legacyCode || ''} ${r.title}`.toLocaleLowerCase('es').includes(q)) && (!filter.status || r.status === filter.status) && (!filter.itilType || r.evaluation?.itilType === filter.itilType) && (!filter.priority || r.priority === filter.priority) && (!filter.module || (r.modules || [r.module]).includes(filter.module)));
+    const matches = [...store.requests].reverse().filter(r => (!q || `${r.id} ${r.legacyCode || ''} ${r.title}`.toLocaleLowerCase('es').includes(q)) && (!filter.status || r.status === filter.status) && (!filter.itilType || itilOf(r) === filter.itilType) && (!filter.priority || priorityOf(r) === filter.priority) && (!filter.module || (r.modules || [r.module]).includes(filter.module)));
     document.querySelector('#list-results').innerHTML = requestRows(matches) + `<div class="table-foot"><span>${matches.length} de ${store.requests.length} solicitudes</span></div>`;
   };
   refresh();

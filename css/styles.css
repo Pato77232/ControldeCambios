@@ -1400,3 +1400,4 @@ input[aria-invalid=true],select[aria-invalid=true],textarea[aria-invalid=true],.
 .gbar{display:grid;grid-template-columns:1fr 28px;gap:6px;align-items:center}
 .gbar .bar-fill{display:block;height:11px;border-radius:0 4px 4px 0}
 .gbar .bar-value{text-align:right;font-weight:600}
+.proposed-tag{font-style:italic}
