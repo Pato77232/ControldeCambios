@@ -1,0 +1,160 @@
+'use strict';
+// Lleva como CCC las solicitudes de tools/cambios-revision.cjs por recepción, validación, análisis,
+// planificación, decisión y asignación. Cada solicitud avanza desde el estado en que esté.
+//
+// Uso (PowerShell, con la cuenta del CCC):
+//   $env:APP_URL = 'https://tu-app.up.railway.app'
+//   $env:CRF_EMAIL = 'david@uta.edu.ec'
+//   $env:CRF_PASSWORD = '...'
+//   node tools/evaluar-cambios.cjs --prueba          # muestra la decisión y el responsable de cada una; no envía nada
+//   node tools/evaluar-cambios.cjs                   # procesa todas
+//   node tools/evaluar-cambios.cjs --solo C-01,C-30
+//
+// Criterio del CCC:
+// - Con decisiones pendientes del equipo: «Aprobado con condiciones»; la condición es resolverlas antes de implementar.
+// - Las que dependen de otra referencia: condicionadas a que esa referencia esté cerrada.
+// - A-05 y A-06 (emergencias hipotéticas): se pide información para verificar el incidente; no se aprueban sin él.
+// - Responsable: el desarrollador del área (el propuesto en la solicitud, si lo hay). El CCC no se asigna
+//   cambios: el sistema solo asigna cuentas de desarrollador y separa a quien autoriza de quien implementa.
+// Al aprobar, si GitHub está configurado, el sistema crea la issue de cada solicitud y la asigna al responsable.
+const { CAMBIOS } = require('./cambios-revision.cjs');
+
+const args = process.argv.slice(2);
+const dryRun = args.includes('--prueba');
+const soloIdx = args.indexOf('--solo');
+const solo = soloIdx >= 0 ? new Set((args[soloIdx + 1] || '').toUpperCase().split(',').filter(Boolean)) : null;
+const base = (process.env.APP_URL || 'http://127.0.0.1:3000').replace(/\/+$/, '');
+const email = process.env.CRF_EMAIL, password = process.env.CRF_PASSWORD;
+
+const items = CAMBIOS.filter(c => !solo || solo.has(c.id));
+if (solo) for (const id of solo) if (!CAMBIOS.some(c => c.id === id)) { console.error(`No existe la referencia ${id}.`); process.exit(1); }
+
+const PRIORITY = { P1: 'Alta', P2: 'Media', P3: 'Baja' };
+const IMPACT = { P1: 'Alto', P2: 'Medio', P3: 'Bajo' };
+const DAYS = { P1: 14, P2: 28, P3: 42 };
+const HOLD = { // emergencias que solo se activan si el incidente existe
+  'A-05': 'Verificar el incidente antes de autorizar el hotfix: indicar el bus averiado, la hoja de ruta vigente afectada y los viajes con boletos vendidos.',
+  'A-06': 'Verificar el incidente antes de autorizar el hotfix: adjuntar el error del buscador en producción, desde cuándo ocurre y cuántas ventas en línea bloquea.'
+};
+const RISKS = {
+  'Autenticación y usuarios': 'Un error en los permisos puede dar o quitar acceso a un rol que no corresponde.',
+  'Cooperativas': 'Los datos de una cooperativa pueden quedar visibles o editables para otra (aislamiento por tenant).',
+  'Frecuencias y precios por tramo': 'Las frecuencias o precios existentes pueden quedar inconsistentes tras la migración.',
+  'Buses y plantillas de asientos': 'Las plantillas o buses ya registrados pueden dejar de ser válidos con las nuevas reglas.',
+  'Hojas de ruta': 'Una hoja de ruta generada puede quedar sin cobertura o asignar un bus a dos frecuencias el mismo día.',
+  'Búsqueda de viajes': 'La búsqueda pública puede dejar de devolver viajes y bloquear la venta en línea.',
+  'Reservas y pasajeros': 'Una reserva en curso puede perder datos del pasajero o duplicar un asiento.',
+  'Pagos y comprobantes': 'Un pago puede registrarse sin su comprobante o con un monto incorrecto.',
+  'Boletos QR e historial': 'Un boleto emitido puede quedar sin QR válido o fuera del historial del pasajero.',
+  'Configuración de la aplicación': 'El cambio visual o de configuración puede romper pantallas que hoy funcionan.',
+  'Notificaciones': 'Los avisos pueden no enviarse o enviarse a quien no corresponde.'
+};
+
+const addDays = n => { const d = new Date(); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
+const dependsOn = c => (/^Depende de (.+)\.$/.exec(c.pending || '') || [])[1]?.split(/\s+y\s+|,\s*/) || [];
+
+function plan(c) {
+  const verify = c.criteria.map((x, i) => `${i + 1}. ${x}`).join('\n');
+  return {
+    rolloutPlan: `Objetivo: ${c.result || c.title}.\n\nActividades:\n1. Crear la rama de trabajo desde main y, si hay cambios de datos, la migración con su reversión.\n2. Implementar el cambio en ${c.modules.join(', ')} (backend /api/v1 y pantallas de frontend/pages).\n3. Agregar o actualizar las pruebas del módulo y ejecutar la suite completa.\n4. Abrir el pull request hacia main con la referencia ${c.id} y desplegar en ${c.env === 'Producción' ? 'producción tras la revisión' : 'el entorno de pruebas'}.\n\nVerificaciones (criterios de aceptación):\n${verify}`,
+    backoutPlan: `Activación: falla cualquiera de los criterios de aceptación o aparece un error en ${c.modules.join(', ')} después del despliegue.\n\nAcciones:\n1. Revertir el commit de fusión del pull request en main.\n2. Si hubo migración, ejecutar su reversión y comprobar que los datos existentes quedan como antes.\n3. Volver a desplegar la versión anterior.\n\nVerificación: las funciones del módulo se comportan como antes del cambio y la suite de pruebas pasa.`
+  };
+}
+
+function evaluation(c) {
+  return {
+    itilType: c.itil,
+    impact: IMPACT[c.p],
+    urgency: PRIORITY[c.p],
+    priority: PRIORITY[c.p],
+    affectedModules: c.modules.map(module => ({ module, operation: c.op })),
+    risks: [...c.modules.map(m => RISKS[m]).filter(Boolean), ...(c.rules ? ['Afecta reglas de negocio: validarlas con el equipo antes de fusionar.'] : [])],
+    functionalImpact: c.result || c.description.slice(0, 500),
+    resources: `Desarrollador responsable del área; entorno de ${c.env || 'Desarrollo'}; repositorio ProyectoBusesUTA.`,
+    considerations: c.pending ? `Pendiente del equipo: ${c.pending}` : '',
+    deadline: addDays(c.itil === 'Emergencia' ? 3 : DAYS[c.p]),
+    ...(c.itil === 'Emergencia' ? { releaseVersion: HOTFIX[c.id] } : {}),
+    ...plan(c)
+  };
+}
+
+// Versión del hotfix (tag) de cada emergencia, sobre la v0.2.1 actual de BusesUTA.
+const HOTFIX = { 'A-06': 'v0.2.2', 'A-05': 'v0.2.3' };
+// Una emergencia en espera se aprueba cuando su solicitante ya respondió la petición de información.
+const answered = r => Boolean(r?.infoRequests?.length && r.infoRequests.at(-1).response);
+function decision(c, r) {
+  if (HOLD[c.id] && !answered(r)) return { decision: 'Más información', justification: HOLD[c.id] };
+  if (HOLD[c.id]) return { decision: 'Aprobado con condiciones', feasibility: 'Viable con condiciones', justification: 'Simulacro del procedimiento de hotfix con escenario y verificación documentados por el solicitante.', conditions: [{ text: 'Ejecutarlo como simulacro en el entorno de pruebas; no se toca producción.', verification: 'Las evidencias de antes y después del hotfix quedan adjuntas al CRF.' }, { text: `Publicar el hotfix con el tag ${HOTFIX[c.id]}.`, verification: `El tag ${HOTFIX[c.id]} existe en GitHub y apunta al commit de fusión del PR.` }] };
+  const deps = dependsOn(c);
+  const conditions = deps.length
+    ? [{ text: `Implementar después de cerrar ${deps.join(' y ')}.`, verification: `El CCC confirma que ${deps.join(' y ')} está cerrada con resultado exitoso antes de iniciar.` }]
+    : c.pending ? [{ text: c.pending, verification: 'El desarrollador registra la decisión del equipo como actividad antes de implementar y el CCC la revisa.' }] : [];
+  if (c.itil === 'Estándar') conditions.push({ text: 'Documentar el procedimiento en esta primera ejecución para reutilizarlo como cambio estándar.', verification: 'El procedimiento queda adjunto o descrito en el cierre del CRF.' });
+  return conditions.length
+    ? { decision: 'Aprobado con condiciones', feasibility: 'Viable con condiciones', justification: 'Aprobado sujeto a las condiciones indicadas.', conditions }
+    : { decision: 'Aprobado', feasibility: 'Viable', justification: 'Cambio viable y alineado con la revisión del proyecto.' };
+}
+const responsible = c => c.dev || c.by;
+
+async function main() {
+  if (dryRun) {
+    for (const c of items) {
+      const d = decision(c);
+      console.log(`${c.id} · ${c.title}\n   ${c.itil} · ${PRIORITY[c.p]} · ${d.decision}${d.decision.startsWith('Aprobado') ? ` → ${responsible(c)} (hasta ${addDays(DAYS[c.p])})` : ''}${d.conditions?.length ? `\n   Condición: ${d.conditions.map(x => x.text).join(' | ')}` : ''}`);
+    }
+    const count = {}; for (const c of items) if (!HOLD[c.id]) count[responsible(c)] = (count[responsible(c)] || 0) + 1;
+    console.log(`\nAsignaciones: ${Object.entries(count).map(([k, v]) => `${k} ${v}`).join(' · ')} · En espera de información: ${items.filter(c => HOLD[c.id]).length}. Nada se envió (--prueba).`);
+    return;
+  }
+  if (!email || !password) throw new Error('Define CRF_EMAIL y CRF_PASSWORD con la cuenta del CCC.');
+  const login = await fetch(`${base}/api/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password }) });
+  const session = await login.json().catch(() => ({}));
+  if (!login.ok) throw new Error(`No se pudo iniciar sesión en ${base}: ${session.error || session.message || login.status}`);
+  if (session.user.role !== 'ccc') throw new Error(`La cuenta ${email} no es del CCC.`);
+  const headers = { 'Content-Type': 'application/json', Cookie: login.headers.get('set-cookie').split(';')[0], 'X-CSRF-Token': session.csrf };
+  const users = (await (await fetch(`${base}/api/users`, { headers })).json()).users || [];
+  const devId = name => users.find(u => u.role === 'experto' && u.name.toLowerCase() === name.toLowerCase())?.id;
+  const { requests = [] } = await (await fetch(`${base}/api/requests`, { headers })).json();
+
+  // Si la solicitud cambió desde que se leyó la lista (revisión distinta), se recarga y se reintenta una vez.
+  const post = async (r, action, data, retry = true) => {
+    const res = await fetch(`${base}/api/requests/${r.id}/${action}`, { method: 'POST', headers, body: JSON.stringify({ ...data, revision: r.revision }) });
+    const body = await res.json().catch(() => ({}));
+    if (res.status === 409 && retry && /cambió/.test(body.error || '')) {
+      const fresh = (await (await fetch(`${base}/api/requests/${r.id}`, { headers })).json()).request;
+      if (fresh && fresh.status === r.status) return post(fresh, action, data, false);
+      if (fresh) return fresh;
+    }
+    if (!res.ok) throw new Error(`${action} (${res.status}): ${body.error || 'error desconocido'}`);
+    return body.request;
+  };
+
+  const tally = {}; let failed = 0;
+  for (const c of items) {
+    let r = requests.find(x => x.title.startsWith(`${c.id} ·`));
+    if (!r) { console.log(`? ${c.id} no está registrada todavía`); tally['Sin registrar'] = (tally['Sin registrar'] || 0) + 1; continue; }
+    const d = decision(c, r), steps = [];
+    try {
+      for (let guard = 0; guard < 8; guard++) {
+        if (r.status === 'Registrada') r = await post(r, 'receive', {});
+        else if (r.status === 'En validación') r = await post(r, 'validate', { note: 'Solicitud completa: descripción, justificación, criterios de aceptación y spec técnica.' });
+        else if (['En análisis', 'En planificación'].includes(r.status) && d.decision === 'Más información') r = await post(r, 'decision', d);
+        else if (['En análisis', 'En planificación'].includes(r.status)) r = await post(r, 'evaluation', { step: 'planning', ...evaluation(c) });
+        else if (r.status === 'Pendiente de aprobación') r = await post(r, 'decision', d);
+        else if (['Aprobada', 'Aprobada con condiciones'].includes(r.status)) {
+          const id = devId(responsible(c));
+          if (!id) throw new Error(`no hay una cuenta de desarrollador activa para ${responsible(c)}`);
+          r = await post(r, 'assign', { developerId: id, priority: PRIORITY[c.p], notes: `Responsable del área. Leer la spec técnica del CRF${d.conditions?.length ? ' y cumplir las condiciones de aprobación' : ''} antes de iniciar.` });
+        } else break;
+        steps.push(r.status);
+      }
+      console.log(`${steps.length ? '+' : '='} ${c.id} ${r.id}: ${r.status}${r.status === 'Asignada' ? ` → ${responsible(c)}` : ''}${steps.length ? '' : ' (sin cambios)'}`);
+      tally[r.status] = (tally[r.status] || 0) + 1;
+    } catch (error) {
+      console.log(`! ${c.id} ${r.id} quedó en «${r.status}»: ${error.message}`); failed++;
+    }
+  }
+  console.log(`\n${Object.entries(tally).map(([k, v]) => `${k}: ${v}`).join(' · ')} · Con error: ${failed}`);
+  if (failed) process.exitCode = 1;
+}
+main().catch(error => { console.error(error.message); process.exitCode = 1; });

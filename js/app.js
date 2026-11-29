@@ -3,7 +3,8 @@
 let CAT = null, currentUser = null, csrfToken = '', saving = false, TEAM = [], GH = null;
 let viewSeq = 0; // Evita que una vista asíncrona antigua sobrescriba la pantalla actual.
 const stale = seq => seq !== viewSeq;
-let store = { requests: [] }, filter = { search: '', status: '', itilType: '', priority: '', module: '' }, toastTimer, current = null;
+const NO_FILTER = { search: '', status: '', itilType: '', priority: '', module: '', developer: '' };
+let store = { requests: [] }, filter = { ...NO_FILTER }, toastTimer, current = null;
 const main = document.querySelector('main');
 const ROLE = { usuario: 'Usuario final', experto: 'Desarrollador', ccc: 'Miembro del CCC' };
 const isCommittee = () => currentUser?.role === 'ccc';
@@ -334,11 +335,13 @@ function progress(r) {
 function statTiles(items) {
   return `<div class="stats">${items.map(([label, value, note, ico]) => `<div class="stat"><div class="stat-top">${esc(label)}<span class="stat-icon">${icon(ico || 'book')}</span></div><div class="stat-value">${value === null || value === undefined ? '—' : esc(value)}</div><small>${esc(note || '')}</small></div>`).join('')}</div>`;
 }
+// Desarrollador responsable vigente (la última asignación que no fue liberada).
+const assigneeOf = r => { const a = r.assignments?.at(-1); return a && !a.releasedAt ? a : null; };
 function requestRows(requests) {
-  return table(['Código', 'Solicitud', 'Módulo', 'Solicitante', 'Fecha', 'Tipo ITIL', 'Prioridad', 'Estado', ''], requests.map(r => [
+  return table(['Código', 'Solicitud', 'Módulo', 'Solicitante', 'Desarrollador', 'Fecha', 'Tipo ITIL', 'Prioridad', 'Estado', ''], requests.map(r => [
     `<a class="code" href="#detalle/${esc(r.id)}">${esc(r.id)}</a>${r.legacyCode ? `<small class="hint">antes ${esc(r.legacyCode)}</small>` : ''}`,
     `<a class="request-title" href="#detalle/${esc(r.id)}">${esc(r.title)}</a><span class="request-type">${r.requesterType === 'usuario' ? 'Usuario final' : 'Desarrollador'}</span>`,
-    esc((r.modules || [r.module]).join(', ')), esc(r.name), dateLabel(r.date), itilCell(r), priorityCell(r), badge(r.status),
+    esc((r.modules || [r.module]).join(', ')), esc(r.name), assigneeOf(r) ? esc(assigneeOf(r).developerName) : '<span class="hint">Sin asignar</span>', dateLabel(r.date), itilCell(r), priorityCell(r), badge(r.status),
     `<a class="icon-btn" href="#detalle/${esc(r.id)}" aria-label="Ver ${esc(r.id)}" title="Ver detalle">${icon('eye')}</a>`
   ]), 'No hay solicitudes que coincidan.');
 }
@@ -382,6 +385,12 @@ async function dashboard() {
 }
 
 // ---------- Listado ----------
+// Filtro por desarrollador asignado: «Asignadas a mí» para el desarrollador, cada integrante y «Sin asignar».
+function developerOptions() {
+  const devs = TEAM.filter(u => u.role === 'experto');
+  const opts = [['', 'Todos los desarrolladores'], ...(currentUser.role === 'experto' ? [['me', 'Asignadas a mí']] : []), ...devs.filter(u => u.id !== currentUser.id).map(u => [u.id, u.name]), ['none', 'Sin asignar']];
+  return opts.map(([v, t]) => `<option value="${esc(v)}"${v === filter.developer ? ' selected' : ''}>${esc(t)}</option>`).join('');
+}
 function listing() {
   main.innerHTML = heading('Solicitudes de cambio', 'Consulta las solicitudes que tu perfil puede ver.', isCommittee() ? '' : `<a class="btn primary" href="#nueva">${icon('plus')} Nueva solicitud</a>`) +
     `<section class="card"><div class="toolbar"><div class="search">${icon('search')}<input id="search" type="search" aria-label="Buscar por código o título" placeholder="Buscar por código o título…" value="${esc(filter.search)}"></div>
@@ -389,16 +398,23 @@ function listing() {
     <select id="itil-filter" aria-label="Tipo ITIL">${options(Object.keys(CAT.ITIL), filter.itilType, 'Todos los tipos ITIL')}</select>
     <select id="priority-filter" aria-label="Prioridad">${options(CAT.LEVELS, filter.priority, 'Todas las prioridades')}</select>
     <select id="module-filter" aria-label="Módulo">${options(CAT.MODULES, filter.module, 'Todos los módulos')}</select>
+    <select id="developer-filter" aria-label="Desarrollador asignado">${developerOptions()}</select>
+    <button class="btn primary" id="apply-filters">${icon('search')} Filtrar</button>
     <button class="btn" id="clear-filters">Limpiar</button></div><div id="list-results" aria-live="polite"></div></section>`;
   const refresh = () => {
     const q = filter.search.trim().toLocaleLowerCase('es');
-    const matches = [...store.requests].reverse().filter(r => (!q || `${r.id} ${r.legacyCode || ''} ${r.title}`.toLocaleLowerCase('es').includes(q)) && (!filter.status || r.status === filter.status) && (!filter.itilType || itilOf(r) === filter.itilType) && (!filter.priority || priorityOf(r) === filter.priority) && (!filter.module || (r.modules || [r.module]).includes(filter.module)));
+    const devId = filter.developer === 'me' ? currentUser.id : filter.developer;
+    const byDeveloper = r => !filter.developer || (filter.developer === 'none' ? !assigneeOf(r) : assigneeOf(r)?.developerId === devId);
+    const matches = [...store.requests].reverse().filter(r => (!q || `${r.id} ${r.legacyCode || ''} ${r.title}`.toLocaleLowerCase('es').includes(q)) && (!filter.status || r.status === filter.status) && (!filter.itilType || itilOf(r) === filter.itilType) && (!filter.priority || priorityOf(r) === filter.priority) && (!filter.module || (r.modules || [r.module]).includes(filter.module)) && byDeveloper(r));
     document.querySelector('#list-results').innerHTML = requestRows(matches) + `<div class="table-foot"><span>${matches.length} de ${store.requests.length} solicitudes</span></div>`;
   };
   refresh();
-  const ids = { search: 'search', status: 'status-filter', itilType: 'itil-filter', priority: 'priority-filter', module: 'module-filter' };
-  for (const [key, id] of Object.entries(ids)) document.getElementById(id).addEventListener(key === 'search' ? 'input' : 'change', e => { filter[key] = e.target.value; refresh(); });
-  document.querySelector('#clear-filters').onclick = () => { filter = { search: '', status: '', itilType: '', priority: '', module: '' }; listing(); };
+  const ids = { search: 'search', status: 'status-filter', itilType: 'itil-filter', priority: 'priority-filter', module: 'module-filter', developer: 'developer-filter' };
+  const apply = () => { for (const [key, id] of Object.entries(ids)) filter[key] = document.getElementById(id).value; refresh(); };
+  for (const [key, id] of Object.entries(ids)) document.getElementById(id).addEventListener(key === 'search' ? 'input' : 'change', apply);
+  document.getElementById('search').addEventListener('keydown', e => { if (e.key === 'Enter') apply(); });
+  document.querySelector('#apply-filters').onclick = apply;
+  document.querySelector('#clear-filters').onclick = () => { filter = { ...NO_FILTER }; listing(); };
 }
 
 // ---------- CRF: formulario compartido de usuario final y desarrollador ----------
