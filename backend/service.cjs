@@ -447,7 +447,7 @@ function branchAction(db, r, user, data) {
   const previous = r.workBranch?.name || null;
   r.workBranch = { name: input.name, base: input.base, label: input.label, type: r.evaluation?.itilType || '', created: !!v?.created, verified: v?.ok === true, verification: v, by: user.name, at: now() };
   r.gitRefs.push({ id: nextId(r.gitRefs, 'GIT'), kind: 'Rama', value: input.name, url: v?.details?.url || '', note: `Rama de trabajo (base ${input.base})`, by: user.name, at: now(), verified: v?.ok === true, verification: v });
-  log(db, r, user, 'Rama de trabajo', `${v?.created ? 'Creada en GitHub' : 'Registrada'}: ${input.name} (desde ${input.base}). ${v?.ok ? 'Verificada en GitHub.' : v?.message || 'Sin verificación en GitHub.'}`, { field: 'rama', oldValue: previous, newValue: input.name });
+  log(db, r, user, 'Rama de trabajo', `${v?.created ? 'Creada en GitHub' : v?.moved ? `Movida a ${input.base} en GitHub` : 'Registrada'}: ${input.name} (desde ${input.base}). ${v?.ok ? 'Verificada en GitHub.' : v?.message || 'Sin verificación en GitHub.'}`, { field: 'rama', oldValue: previous, newValue: input.name });
 }
 // El PR debe ir de la rama de trabajo a la rama base acordada; el servidor verifica head y base en GitHub.
 function pullRequestAction(db, r, user, data) {

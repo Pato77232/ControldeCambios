@@ -481,7 +481,7 @@ test('equipo y persistencia: sincronización de cuentas y datos conservados al r
 
 // ---------- GitHub (API simulada) ----------
 function mockGithub() {
-  const state = { tags: { 'v1.3.0': 'b'.repeat(40) }, issues: [], comments: [], calls: [], branches: { main: 'm'.repeat(40), 'feature/x': 'a'.repeat(40) }, pulls: { 4: { number: 4, title: 'Cancelación de boletos', state: 'closed', merged_at: '2026-11-20T10:00:00Z', head: { ref: 'feature/x' }, base: { ref: 'main' } }, 5: { number: 5, title: 'Ajuste', state: 'open', merged_at: null, draft: false, head: { ref: 'fix' }, base: { ref: 'main' } } } };
+  const state = { tags: { 'v1.3.0': 'b'.repeat(40) }, issues: [], comments: [], calls: [], branches: { main: 'm'.repeat(40), develop: 'd'.repeat(40), 'feature/x': 'a'.repeat(40) }, pulls: { 4: { number: 4, title: 'Cancelación de boletos', state: 'closed', merged_at: '2026-11-20T10:00:00Z', head: { ref: 'feature/x' }, base: { ref: 'main' } }, 5: { number: 5, title: 'Ajuste', state: 'open', merged_at: null, draft: false, head: { ref: 'fix' }, base: { ref: 'develop' } } } };
   const send = (res, status, data) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(data === undefined ? '' : JSON.stringify(data)); };
   const server = http.createServer(async (req, res) => {
     let body = ''; for await (const c of req) body += c;
@@ -492,6 +492,7 @@ function mockGithub() {
     if (url === base) return send(res, 200, { full_name: 'org/busesuta', default_branch: 'main', private: true, html_url: 'https://github.com/org/busesuta', has_issues: true, permissions: { push: true } });
     let m;
     if ((m = /^\/repos\/org\/busesuta\/branches\/(.+)$/.exec(url))) return state.branches[m[1]] ? send(res, 200, { name: m[1], commit: { sha: state.branches[m[1]] }, _links: { html: `https://github.com/org/busesuta/tree/${m[1]}` } }) : send(res, 404, { message: 'Branch not found' });
+    if ((m = /^\/repos\/org\/busesuta\/git\/refs\/heads\/(.+)$/.exec(url)) && req.method === 'PATCH') { if (!state.branches[m[1]]) return send(res, 422, { message: 'Reference does not exist' }); state.branches[m[1]] = data.sha; return send(res, 200, { ref: `refs/heads/${m[1]}`, object: { sha: data.sha } }); }
     if ((m = /^\/repos\/org\/busesuta\/git\/ref\/heads\/(.+)$/.exec(url))) return state.branches[m[1]] ? send(res, 200, { object: { sha: state.branches[m[1]] } }) : send(res, 404, { message: 'Not Found' });
     if (url === `${base}/git/refs` && req.method === 'POST') { if (data.ref.startsWith('refs/tags/')) state.tags[data.ref.replace('refs/tags/', '')] = data.sha; else state.branches[data.ref.replace('refs/heads/', '')] = data.sha; return send(res, 201, { ref: data.ref }); }
     if ((m = /^\/repos\/org\/busesuta\/compare\/(.+)\.\.\.(.+)$/.exec(url))) return state.branches[m[2]] ? send(res, 200, { status: 'ahead', ahead_by: 2, html_url: `https://github.com/org/busesuta/compare/${m[1]}...${m[2]}`, commits: [{ sha: 'c1'.repeat(20), html_url: 'https://github.com/org/busesuta/commit/c1', commit: { message: 'Primer commit\n\ndetalle', author: { name: 'Edwin', date: '2026-11-20T09:00:00Z' } }, author: { login: 'EdwinGH' } }, { sha: 'c2'.repeat(20), html_url: 'https://github.com/org/busesuta/commit/c2', commit: { message: 'Segundo commit', author: { name: 'Edwin', date: '2026-11-20T10:00:00Z' } }, author: { login: 'EdwinGH' } }] }) : send(res, 404, { message: 'Not Found' });
@@ -554,7 +555,18 @@ test('GitHub: issue al aprobar, asignación, rama y PR del cambio, y verificaci�
     // Rama de trabajo creada en GitHub desde la base, con el formato del CRF.
     const branch = await t.edwin.ok(id, 'branch', { name: 'liberar asiento', base: 'otra', create: false });
     const name = `feature/${id}-liberar-asiento`;
-    assert.equal(branch.workBranch.base, 'main', 'base: rama principal del repositorio');
+    assert.equal(branch.workBranch.base, 'develop', 'Git Flow: una feature sale de develop');
+    assert.equal(gh.state.branches[`feature/${id}-liberar-asiento`], 'd'.repeat(40), 'creada en la punta de develop');
+    // Una rama que se creó antes desde main y sigue sin trabajo propio se mueve a develop al registrarla de nuevo;
+    // una con commits propios no se toca.
+    gh.state.branches[`feature/${id}-desde-main`] = 'm'.repeat(40);
+    const movedBranch = await t.edwin.ok(id, 'branch', { name: 'desde main' });
+    assert.equal(gh.state.branches[`feature/${id}-desde-main`], 'd'.repeat(40)); assert.equal(movedBranch.workBranch.base, 'develop');
+    assert.match(movedBranch.history.at(-1).note, /Movida a develop/);
+    gh.state.branches[`feature/${id}-con-trabajo`] = 'w'.repeat(40);
+    await t.edwin.ok(id, 'branch', { name: 'con trabajo' });
+    assert.equal(gh.state.branches[`feature/${id}-con-trabajo`], 'w'.repeat(40), 'no se mueve una rama con commits propios');
+    await t.edwin.ok(id, 'branch', { name: 'liberar asiento' });
     assert.equal(branch.workBranch.name, name); assert.equal(branch.workBranch.created, true); assert.equal(branch.workBranch.verified, true);
     assert.ok(gh.state.branches[name], 'la rama existe en GitHub');
     assert.match(gh.state.comments.at(-1).body, /Rama de trabajo/);
@@ -570,7 +582,7 @@ test('GitHub: issue al aprobar, asignación, rama y PR del cambio, y verificaci�
     const wrongBase = await t.edwin.act(id, 'pull-request', { mode: 'link', number: 4, base: 'develop' });
     assert.equal(wrongBase.status, 400); assert.equal(wrongBase.data.field, 'base');
     const pr = await t.edwin.ok(id, 'pull-request', { mode: 'create' });
-    assert.equal(pr.pullRequest.created, true); assert.equal(pr.pullRequest.head, name); assert.equal(pr.pullRequest.base, 'main'); assert.equal(pr.pullRequest.state, 'abierto');
+    assert.equal(pr.pullRequest.created, true); assert.equal(pr.pullRequest.head, name); assert.equal(pr.pullRequest.base, 'develop'); assert.equal(pr.pullRequest.state, 'abierto');
     const created = gh.state.pulls[pr.pullRequest.number];
     assert.equal(created.title, `[${id}] Cancelación técnica`); assert.match(created.body, /Refs #1/);
     gh.state.pulls[pr.pullRequest.number] = { ...created, state: 'closed', merged_at: '2026-11-21T00:00:00Z', merge_commit_sha: 'f'.repeat(40) };
@@ -599,6 +611,7 @@ test('GitHub: issue al aprobar, asignación, rama y PR del cambio, y verificaci�
     await t.edwin.ok(hf, 'start');
     const hb = await t.edwin.ok(hf, 'branch', { name: 'pagos' });
     assert.equal(hb.workBranch.name, `hotfix/${hf}-pagos`);
+    assert.equal(hb.workBranch.base, 'main', 'Git Flow: un hotfix sale de la rama principal');
     const hpr = await t.edwin.ok(hf, 'pull-request', { mode: 'create' });
     gh.state.pulls[hpr.pullRequest.number] = { ...gh.state.pulls[hpr.pullRequest.number], state: 'closed', merged_at: '2026-11-22T00:00:00Z', merge_commit_sha: 'e'.repeat(40) };
     const tag = await t.edwin.ok(hf, 'tag');
