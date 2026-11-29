@@ -4,6 +4,7 @@
 // Cada entrada se registra como CRF técnico (desarrollador) con tools/registrar-cambios.cjs.
 // El tipo ITIL y la prioridad son propuestas: el CCC los confirma en su ficha.
 
+const { specOf } = require('./specs-busesuta.cjs');
 const REVISION = 'revisión del ingeniero del 17/11/2026';
 const P = { P1: 'Alta', P2: 'Media', P3: 'Baja' };
 
@@ -422,7 +423,8 @@ function toRequest(c) {
     proposedPriority: P[c.p],
     businessRulesAffected: Boolean(c.rules),
     businessRules: c.rules || '',
-    acceptanceCriteria: c.criteria
+    acceptanceCriteria: c.criteria,
+    ...specOf(c.id)
   };
 }
 
