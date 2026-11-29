@@ -8,6 +8,7 @@ Con esta integración, el Sistema de Control de Cambios trabaja con el repositor
 - **Hotfix con versión.** En un cambio de emergencia el CCC fija la versión (por ejemplo `v1.2.1`) y el desarrollador la publica como tag desde el commit de fusión del PR (o desde la punta de la rama si aún no se fusionó).
 - **Commits leídos de GitHub.** Cuando el cambio tiene issue, los commits no se registran a mano: el seguimiento y la auditoría los leen de la rama de trabajo comparándola con la base.
 - **Pull request al terminar.** El sistema crea el PR de la rama de trabajo hacia la base, o verifica uno existente y comprueba de qué rama a qué rama va.
+- **Cierre automático al fusionar el PR.** Con la revisión postimplementación «Conforme», la solicitud se cierra sola como *exitosa* en cuanto su PR se fusiona en GitHub. El cierre exitoso manual también exige el PR fusionado.
 - **La issue sigue el flujo del CRF.** En cada hito (asignación, inicio de implementación, rama, PR, pruebas, revisión, cierre) la issue recibe un comentario y cambia su etiqueta `estado: …`. Al cerrar el CRF, la issue se cierra: como *completada* si el resultado fue exitoso y como *no planificada* en los demás casos.
 - **Las referencias de Git se verifican de verdad.** Cuando el desarrollador registra una rama, un commit, un pull request o un tag, el sistema consulta GitHub. Si no existe, no se registra. Si existe, guarda su estado; por ejemplo, un PR «abierto» o «fusionado». El botón **Verificar** vuelve a consultarlo más tarde.
 
@@ -65,7 +66,36 @@ Entra con cualquier cuenta del equipo y abre el expediente de una solicitud. En 
    3. **Desarrollo**: trabaja en esa rama, sube tus commits y registra actividades y módulos modificados.
    4. **Pull request**: «Crear en GitHub» abre el PR de la rama de trabajo hacia la base, con `Refs #N` a la issue. También puedes registrar uno existente; el sistema verifica que vaya de la rama correcta a la base acordada.
    5. **Enviar a pruebas**.
-4. Al cerrar el CRF, la issue se cierra sola.
+4. Un compañero registra las pruebas y la revisión. Si la revisión es «Conforme», al fusionar el PR la solicitud se cierra sola como exitosa y la issue se cierra como *completada*.
+
+## Cierre automático al fusionar el PR
+
+La solicitud se cierra sola, con resultado *Exitoso*, cuando se cumplen todas estas condiciones:
+
+- está «En revisión» y la última revisión de la ronda actual es «Conforme»;
+- no se ejecutó un backout en esa ronda;
+- su PR está fusionado en GitHub.
+
+El responsable del cierre aparece como «Sistema (fusión del PR #N)». El resumen indica cuándo se fusionó el PR y cita la revisión. Para un resultado *Fallido* o *Incompleto*, el implementador sigue cerrando a mano.
+
+El sistema comprueba la fusión en estos momentos:
+
+- al registrar la revisión «Conforme», si el PR ya estaba fusionado;
+- al abrir el expediente;
+- cada `GITHUB_MERGE_CHECK_MINUTES` minutos (5 por defecto; `0` lo desactiva);
+- al instante, si configuras el webhook.
+
+**Webhook (opcional, para que el cierre sea inmediato).** Hazlo quien administre el repositorio de BusesUTA:
+
+1. Genera un secreto largo y guárdalo como `GITHUB_WEBHOOK_SECRET` en las variables de Railway (o en `.env`).
+2. En GitHub, abre el repositorio → **Settings → Webhooks → Add webhook**:
+   - **Payload URL:** `https://<tu-app>/api/github/webhook`
+   - **Content type:** `application/json`
+   - **Secret:** el mismo valor de `GITHUB_WEBHOOK_SECRET`
+   - **Events:** *Let me select individual events* → solo **Pull requests**.
+3. Guarda. En **Recent Deliveries** el evento *ping* debe responder 200. Un 401 indica que el secreto no coincide o que falta `GITHUB_WEBHOOK_SECRET` en la aplicación (reiníciala o vuelve a desplegarla después de agregarlo).
+
+Sin el webhook, el cierre llega en la siguiente comprobación periódica o al abrir el expediente.
 
 **Usuarios de GitHub del equipo:** están en `backend/team.cjs`. Si alguien cambia de cuenta, actualízala ahí y ejecuta `npm run accounts:sync`. Para que GitHub permita asignarle la issue, esa persona debe ser colaboradora del repositorio.
 
@@ -84,4 +114,4 @@ Solo los datos del cambio: código, título, módulos, descripción, justificaci
 
 ## Próximos pasos posibles
 
-- Recibir *webhooks* de GitHub para actualizar automáticamente el estado de los PR. Requiere publicar la aplicación con una URL accesible desde internet.
+- Usar el mismo webhook para actualizar en el acto otros estados del PR (por ejemplo, cerrado sin fusionar).
