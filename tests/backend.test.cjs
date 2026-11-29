@@ -7,6 +7,7 @@ const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 const http = require('node:http');
+const { createHmac } = require('node:crypto');
 const { createApp } = require('../backend/server.cjs');
 const { createGithub } = require('../backend/github.cjs');
 const { openDatabase } = require('../backend/database.cjs');
@@ -522,7 +523,7 @@ test('GitHub: issue al aprobar, asignación, rama y PR del cambio, y verificaci�
   const gh = mockGithub();
   await new Promise(resolve => gh.server.listen(0, '127.0.0.1', resolve));
   const apiUrl = `http://127.0.0.1:${gh.server.address().port}`;
-  const app = await start(':memory:', { initialUsers: GH_USERS, github: createGithub({ repo: 'org/busesuta', token: 'test-token', apiUrl }), appUrl: 'http://cambios.example' });
+  const app = await start(':memory:', { initialUsers: GH_USERS, github: createGithub({ repo: 'org/busesuta', token: 'test-token', apiUrl }), appUrl: 'http://cambios.example', webhookSecret: 'wh-secret' });
   try {
     const anon = await client(app), t = await team(app);
     const status = (await t.edwin.call('/api/github/status')).data;
@@ -585,19 +586,31 @@ test('GitHub: issue al aprobar, asignación, rama y PR del cambio, y verificaci�
     assert.equal(pr.pullRequest.created, true); assert.equal(pr.pullRequest.head, name); assert.equal(pr.pullRequest.base, 'develop'); assert.equal(pr.pullRequest.state, 'abierto');
     const created = gh.state.pulls[pr.pullRequest.number];
     assert.equal(created.title, `[${id}] Cancelación técnica`); assert.match(created.body, /Refs #1/);
-    gh.state.pulls[pr.pullRequest.number] = { ...created, state: 'closed', merged_at: '2026-11-21T00:00:00Z', merge_commit_sha: 'f'.repeat(40) };
     const commits = (await t.david.call(`/api/requests/${id}/github-commits`)).data;
     assert.equal(commits.ok, true); assert.deepEqual(commits.commits.map(c => c.message), ['Segundo commit', 'Primer commit']);
-    const refreshed = await t.pablo.ok(id, 'git-refresh', { refId: pr.gitRefs.find(g => g.kind === 'Pull request').id });
-    assert.equal(refreshed.pullRequest.state, 'fusionado');
-    // El cierre cierra la issue como completada.
     await t.edwin.ok(id, 'module-change', { module: 'Reservas y pasajeros', operation: 'Modificación', description: 'Cancelación.' });
     await t.edwin.ok(id, 'activity', { description: 'Implementación', hours: 3 });
     await t.edwin.ok(id, 'send-to-tests');
     await t.pablo.ok(id, 'test', { name: 'Cancelar', expected: 'OK', obtained: 'OK', status: 'Superada' });
     await t.pablo.ok(id, 'finish-tests', { outcome: 'Todas superadas' });
     await t.pablo.ok(id, 'review', { summary: 'Conforme con lo autorizado.', rolloutCompliance: 'Cumplido', criteria: (await t.pablo.call(`/api/requests/${id}`)).data.reviewCriteria.map(() => ({ met: true })), recommendation: 'Cerrar.', decision: 'Conforme' });
-    await t.edwin.ok(id, 'close', { result: 'Exitoso', summary: 'Cancelación disponible.' });
+    // Con el PR abierto, la revisión «Conforme» no cierra y el cierre exitoso manual se rechaza.
+    const open = (await t.edwin.call(`/api/requests/${id}`)).data.request;
+    assert.equal(open.status, 'En revisión'); assert.equal(open.pullRequest.state, 'abierto');
+    const notMerged = await t.edwin.act(id, 'close', { result: 'Exitoso', summary: 'Cancelación disponible.' });
+    assert.equal(notMerged.status, 409); assert.match(notMerged.data.error, /Fusiona el PR #\d+/);
+    // Al fusionar el PR, el webhook firmado de GitHub cierra la solicitud como exitosa.
+    gh.state.pulls[pr.pullRequest.number] = { ...created, state: 'closed', merged_at: '2026-11-21T00:00:00Z', merge_commit_sha: 'f'.repeat(40) };
+    const event = JSON.stringify({ action: 'closed', number: pr.pullRequest.number, pull_request: { number: pr.pullRequest.number, merged: true }, repository: { full_name: 'org/busesuta' } });
+    const hook = signature => fetch(`${app.url}/api/github/webhook`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-GitHub-Event': 'pull_request', 'X-Hub-Signature-256': signature }, body: event });
+    assert.equal((await hook('sha256=' + '0'.repeat(64))).status, 401, 'firma inválida');
+    assert.equal(issue.state, 'open', 'sin una firma válida no se cierra nada');
+    const hooked = await hook(`sha256=${createHmac('sha256', 'wh-secret').update(event).digest('hex')}`);
+    assert.equal(hooked.status, 200); assert.equal((await hooked.json()).handled, true);
+    assert.equal(issue.state, 'closed', 'el webhook cerró la solicitud y su issue');
+    const autoClosed = (await t.edwin.call(`/api/requests/${id}`)).data.request;
+    assert.equal(autoClosed.status, 'Cerrada'); assert.equal(autoClosed.closure.result, 'Exitoso'); assert.equal(autoClosed.closure.automatic, true);
+    assert.equal(autoClosed.pullRequest.state, 'fusionado'); assert.match(autoClosed.closure.summary, /se fusionó en GitHub/);
     assert.equal(issue.state, 'closed'); assert.equal(issue.state_reason, 'completed'); assert.ok(issue.labels.some(l => l.name === 'estado: cerrada'));
     const dash = (await t.david.call('/api/audit/dashboard?developer=team-edwin')).data;
     assert.equal(dash.selected.name, 'Edwin'); assert.equal(dash.selected.done, 1); assert.equal(dash.selected['Normal'], 1);
@@ -616,6 +629,15 @@ test('GitHub: issue al aprobar, asignación, rama y PR del cambio, y verificaci�
     gh.state.pulls[hpr.pullRequest.number] = { ...gh.state.pulls[hpr.pullRequest.number], state: 'closed', merged_at: '2026-11-22T00:00:00Z', merge_commit_sha: 'e'.repeat(40) };
     const tag = await t.edwin.ok(hf, 'tag');
     assert.equal(tag.releaseTag.name, 'v1.2.1'); assert.equal(tag.releaseTag.created, true); assert.equal(gh.state.tags['v1.2.1'], 'e'.repeat(40), 'tag en el commit de fusión');
+    // Con el PR ya fusionado, la revisión «Conforme» cierra la solicitud en el acto.
+    await t.edwin.ok(hf, 'module-change', { module: 'Reservas y pasajeros', operation: 'Modificación', description: 'Pagos.' });
+    await t.edwin.ok(hf, 'activity', { description: 'Corrección del pago', hours: 1 });
+    await t.edwin.ok(hf, 'send-to-tests');
+    await t.pablo.ok(hf, 'test', { name: 'Pagar', expected: 'OK', obtained: 'OK', status: 'Superada' });
+    await t.pablo.ok(hf, 'finish-tests', { outcome: 'Todas superadas' });
+    const hconf = (await t.pablo.call(`/api/requests/${hf}`)).data;
+    const reviewed = await t.pablo.ok(hf, 'review', { summary: 'Hotfix conforme.', rolloutCompliance: 'Cumplido', criteria: hconf.reviewCriteria.map(() => ({ met: true })), conditions: (hconf.request.decisions.at(-1).conditions || []).map(c => ({ id: c.id, met: true })), recommendation: 'Cerrar.', decision: 'Conforme' });
+    assert.equal(reviewed.status, 'Cerrada'); assert.equal(reviewed.closure.resultingVersion, '1.2.1');
     // Un responsable sin acceso al repositorio no bloquea la sincronización: se informa.
     const other = (await t.leslie.call('/api/requests', 'POST', devCrf({ title: 'Otro cambio' }))).data.request.id;
     await t.david.ok(other, 'receive'); await t.david.ok(other, 'validate');

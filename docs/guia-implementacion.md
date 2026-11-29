@@ -100,7 +100,7 @@ Los commits **no se registran a mano**: el sistema los lee de la rama en GitHub.
 
 Con los commits ya subidos, pulsa **Crear en GitHub**. El sistema abre el PR de tu rama hacia su base (`develop` en una feature, `main` en un hotfix), con `Refs #N` a la issue. También puedes registrar uno que ya hayas creado; el sistema verifica que vaya de tu rama a esa base.
 
-**No fusiones el PR todavía.** Se fusiona después de que las pruebas pasen y la revisión sea «Conforme» (paso 7).
+**No fusiones el PR todavía.** Se fusiona después de que las pruebas pasen y la revisión sea «Conforme» (sección 5). Al fusionarlo, la solicitud se cierra sola.
 
 ### Paso 5 · Versión (tag) — solo emergencias
 
@@ -156,11 +156,8 @@ Puedes registrar las pruebas de tu propio cambio, pero el sistema lo marca como 
 Con la revisión «Conforme»:
 
 1. **Fusiona el PR en GitHub** (*Merge pull request*). Puede hacerlo el implementador o quien revisó; avisen en el grupo para no fusionar dos cosas a la vez.
-2. El implementador abre el expediente y pulsa **Cerrar solicitud**:
-   - **Resultado:** Exitoso (requiere la revisión «Conforme» y que no se haya ejecutado un backout en esta ronda), Fallido o Incompleto (estos dos piden justificación).
-   - **Resumen del trabajo** y evidencias.
-   - **Versión resultante:** en las emergencias se toma del tag; en las demás es opcional.
-3. Al cerrar, la issue de GitHub se cierra sola: como *completada* si el resultado fue exitoso.
+2. **La solicitud se cierra sola** como *Exitosa*. No hace falta pulsar nada. Lo hace en cuanto GitHub avisa de la fusión, si está configurado el webhook. Si no, lo hace en la siguiente comprobación (cada pocos minutos) o al abrir el expediente. El cierre lo registra «Sistema (fusión del PR #N)», con la versión del tag en las emergencias. La issue de GitHub se cierra como *completada*.
+3. **Cerrar solicitud a mano** solo hace falta si el resultado es *Fallido* o *Incompleto*; los dos piden justificación. Un cierre *Exitoso* manual exige que el PR ya esté fusionado; si no, el sistema lo rechaza y te pide fusionarlo.
 4. **Solo en un hotfix:** después de fusionarlo en `main`, lleva ese cambio también a `develop` (un PR de `main` hacia `develop`) para que las features siguientes lo incluyan.
 
 Las features llegan a `main` cuando el equipo prepara una versión (`release/x.y.z` desde `develop`), como ya se hace en BusesUTA.
@@ -179,7 +176,7 @@ Si el cambio rompe algo después de fusionar, ejecuta el **plan de backout** de 
 ```text
 Asignada → Iniciar → Rama (feature desde develop / hotfix desde main) → commits + actividades + módulos → PR (sin fusionar)
 → [tag si es emergencia] → Enviar a pruebas → pruebas (compañero) → revisión (compañero)
-→ fusionar PR → Cerrar solicitud
+→ fusionar PR → cierre automático (Exitoso)
 ```
 
 ## Problemas frecuentes

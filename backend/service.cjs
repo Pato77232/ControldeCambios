@@ -593,6 +593,23 @@ function reviewAction(db, r, user, data) {
   if (decision === 'Requiere correcciones') transition(db, r, user, 'Correcciones requeridas', 'Revisión postimplementación', `Revisión ${review.n}: requiere correcciones. ${review.recommendation}`);
   else log(db, r, user, 'Revisión postimplementación', `Revisión ${review.n}: ${decision}${review.independent ? '' : ' (realizada por el implementador)'}. ${review.recommendation}`);
 }
+// El PR consultado en GitHub actualiza el estado guardado (abierto, fusionado…).
+function updatePull(r, v) {
+  if (!r.pullRequest || !v?.details || Number(v.details.number) !== r.pullRequest.number) return false;
+  const before = r.pullRequest.state;
+  Object.assign(r.pullRequest, { state: v.details.state || before, mergedAt: v.details.mergedAt || null, verified: v.ok === true, verification: v });
+  return before !== r.pullRequest.state;
+}
+// Un cierre exitoso exige el PR fusionado. Si GitHub no está configurado, el PR no puede comprobarse y se acepta.
+function requireMergedPull(r, v) {
+  if (!r.pullRequest) return;
+  if (v?.checked && !v.ok) fail(502, `No se pudo comprobar el PR #${r.pullRequest.number} en GitHub: ${v.message}`);
+  updatePull(r, v);
+  if (v?.checked && r.pullRequest.state !== 'fusionado') fail(409, `Fusiona el PR #${r.pullRequest.number} en GitHub antes de cerrar con éxito (estado actual: ${r.pullRequest.state}). Al fusionarlo, la solicitud se cierra sola.`);
+}
+function closure(r, user, review, { result, summary, evidence = '', resultingVersion, justification = '' }) {
+  return { result, administrative: 'Cerrada', by: user ? user.name : `Sistema (fusión del PR #${r.pullRequest?.number})`, byId: user?.id ?? null, automatic: !user, at: now(), summary, modifications: (r.changes || []).map(c => `${c.module} · ${c.operation}: ${c.description}`), evidence, testsResult: r.testRounds.at(-1)?.outcome || 'Sin pruebas', reviewResult: review.decision, gitRefs: r.gitRefs.map(g => `${g.kind}: ${g.value}${g.verified ? ' (verificada)' : ''}`), modulesModified: [...new Set((r.changes || []).map(c => c.module))], resultingVersion, justification };
+}
 function closeAction(db, r, user, data) {
   requireAssignee(r, user);
   requireState(r, ['En revisión']);
@@ -603,12 +620,36 @@ function closeAction(db, r, user, data) {
   if (result === 'Exitoso') {
     if (review.decision !== 'Conforme') fail(409, 'El cierre exitoso requiere una revisión «Conforme».');
     if (r.backouts.some(b => b.round === round)) fail(409, 'Se ejecutó un backout en esta ronda; el cierre no puede ser exitoso.');
+    requireMergedPull(r, data[GITHUB_RESULT]);
   }
   const resultingVersion = str(data, 'resultingVersion', { max: 40, label: 'Versión resultante' }) || (r.releaseTag?.name || '').replace(/^v/, '');
   version(resultingVersion, 'Versión resultante', 'resultingVersion', { greaterThan: r.currentVersion });
-  r.closure = { result, administrative: 'Cerrada', by: user.name, byId: user.id, at: now(), summary: str(data, 'summary', { required: true, min: 10, max: 3000, label: 'Resumen del trabajo' }), modifications: (r.changes || []).map(c => `${c.module} · ${c.operation}: ${c.description}`), evidence: str(data, 'evidence', { max: 1000 }), testsResult: r.testRounds.at(-1)?.outcome || 'Sin pruebas', reviewResult: review.decision, gitRefs: r.gitRefs.map(g => `${g.kind}: ${g.value}${g.verified ? ' (verificada)' : ''}`), modulesModified: [...new Set((r.changes || []).map(c => c.module))], resultingVersion, justification };
+  r.closure = closure(r, user, review, { result, summary: str(data, 'summary', { required: true, min: 10, max: 3000, label: 'Resumen del trabajo' }), evidence: str(data, 'evidence', { max: 1000 }), resultingVersion, justification });
   notify(r, `Solicitud cerrada con resultado ${result.toLowerCase()}.`);
   transition(db, r, user, 'Cerrada', 'Cierre', `Resultado ${result}. ${justification || r.closure.summary}`);
+}
+// Cierre automático: con la revisión «Conforme» de la ronda actual, sin backout y con el PR fusionado en GitHub,
+// la solicitud se cierra como exitosa sin esperar a que el implementador pulse «Cerrar solicitud».
+function readyToAutoClose(r) {
+  if (r.status !== 'En revisión' || !r.pullRequest) return false;
+  const round = currentRound(r)?.n, review = r.reviews?.at(-1);
+  return !!round && review?.round === round && review.decision === 'Conforme' && !(r.backouts || []).some(b => b.round === round);
+}
+function autoCloseCandidates(db) {
+  return db.prepare("SELECT document FROM requests WHERE json_extract(document,'$.status')='En revisión'").all().map(x => JSON.parse(x.document)).filter(readyToAutoClose).map(r => ({ id: r.id, pull: r.pullRequest.number }));
+}
+// Devuelve la solicitud si cambió (cerrada o con el estado del PR actualizado); null si no hay nada que guardar.
+function autoClose(db, id, v) {
+  const { r } = getRequest(db, id, null);
+  if (!readyToAutoClose(r) || !v?.ok) return null;
+  const changed = updatePull(r, v);
+  if (r.pullRequest.state !== 'fusionado') return changed ? present(save(db, r)) : null;
+  const review = r.reviews.at(-1), pr = r.pullRequest;
+  const when = pr.mergedAt ? ` el ${pr.mergedAt.slice(0, 10)}` : '';
+  r.closure = closure(r, null, review, { result: 'Exitoso', summary: `Cierre automático: el PR #${pr.number} (${pr.head} → ${pr.base}) se fusionó en GitHub${when}. Revisión «Conforme» de ${review.reviewer}: ${review.summary}`, evidence: pr.url || '', resultingVersion: (r.releaseTag?.name || '').replace(/^v/, '') });
+  notify(r, 'Solicitud cerrada con resultado exitoso al fusionarse su pull request.');
+  transition(db, r, null, 'Cerrada', 'Cierre', `Resultado Exitoso. ${r.closure.summary}`);
+  return present(save(db, r));
 }
 function closeRejected(db, r, user, data) {
   requireCCC(r, user);
@@ -811,4 +852,4 @@ function attachmentFor(db, attachmentId, user) {
 }
 function users(db) { return db.prepare("SELECT id,name,email,role FROM users WHERE active=1 AND role IN ('experto','ccc') ORDER BY name").all(); }
 
-module.exports = { preflight, branchInput, branchPrefix, slug, HttpError, fail, str, pick, list, num, link, isoDate, bool, now, isCCC, isDev, parseCode, canView, snapshot, createRequest, mutate, uploadAttachments, trackRequest, publicClarification, requestDetail, attachmentFor, users, allVisible, modulesOf, authorizedModules, currentAuthorization, currentAssignment, reviewCriteria, gitInput, findGitRef, recordIssue, issueData, GITHUB_RESULT, EVAL_TEXT, EVAL_LIST, EVAL_NUM };
+module.exports = { readyToAutoClose, autoCloseCandidates, autoClose, preflight, branchInput, branchPrefix, slug, HttpError, fail, str, pick, list, num, link, isoDate, bool, now, isCCC, isDev, parseCode, canView, snapshot, createRequest, mutate, uploadAttachments, trackRequest, publicClarification, requestDetail, attachmentFor, users, allVisible, modulesOf, authorizedModules, currentAuthorization, currentAssignment, reviewCriteria, gitInput, findGitRef, recordIssue, issueData, GITHUB_RESULT, EVAL_TEXT, EVAL_LIST, EVAL_NUM };

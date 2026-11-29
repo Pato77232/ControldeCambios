@@ -25,6 +25,8 @@ Railway construye el `Dockerfile` del repositorio (que no usa la instrucción `V
    | `GITHUB_REPO` | `pato77232/ProyectoBusesUTA` |
    | `GITHUB_TOKEN` | Tu token fine-grained (no lo subas al repositorio) |
    | `GITHUB_DEVELOP_BRANCH` | Opcional; `develop` por defecto. Rama de la que salen las `feature/` |
+   | `GITHUB_WEBHOOK_SECRET` | Opcional. Secreto del webhook de GitHub para cerrar la solicitud en cuanto se fusiona su PR (ver `docs/github.md`) |
+   | `GITHUB_MERGE_CHECK_MINUTES` | Opcional; `5` por defecto. Cada cuánto se comprueba si se fusionaron los PR con revisión «Conforme» (`0` lo desactiva) |
    | `RAILWAY_RUN_UID` | `0` (Railway monta el volumen como root; sin esto la aplicación no puede escribir en `/data`) |
 
    `PORT` lo asigna Railway y la aplicación lo respeta. `DB_PATH` y `DEMO_DB_PATH` ya apuntan a `/data` desde el `Dockerfile`.

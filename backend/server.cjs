@@ -1,5 +1,6 @@
 'use strict';
 const http = require('node:http');
+const { createHmac, timingSafeEqual } = require('node:crypto');
 const path = require('node:path');
 const fs = require('node:fs');
 const { openDatabase, transaction } = require('./database.cjs');
@@ -40,7 +41,7 @@ function catalog() {
 function pullBody(r) {
   return [`Cambio **${r.id}** autorizado por el CCC en el Sistema de Control de Cambios.`, r.github?.issue ? `\nRefs #${r.github.issue.number}` : '', `\n**Módulos:** ${(r.modules || []).join(', ')}`, `\n### Cambio solicitado\n${r.description || ''}`, r.acceptanceCriteria?.length ? `\n### Criterios de aceptación\n${r.acceptanceCriteria.map(c => `- [ ] ${c}`).join('\n')}` : ''].join('\n');
 }
-function createApp({ filename = process.env.DB_PATH || path.join(__dirname, 'data', 'changeflow.sqlite'), seedPassword = process.env.SEED_PASSWORD, secureCookies = process.env.COOKIE_SECURE === 'true', initialUsers, github = createGithub({ repo: process.env.GITHUB_REPO, token: process.env.GITHUB_TOKEN, apiUrl: process.env.GITHUB_API_URL, developBranch: process.env.GITHUB_DEVELOP_BRANCH }), appUrl = process.env.APP_URL || '', trustProxy = process.env.TRUST_PROXY === 'true' } = {}) {
+function createApp({ filename = process.env.DB_PATH || path.join(__dirname, 'data', 'changeflow.sqlite'), seedPassword = process.env.SEED_PASSWORD, secureCookies = process.env.COOKIE_SECURE === 'true', initialUsers, github = createGithub({ repo: process.env.GITHUB_REPO, token: process.env.GITHUB_TOKEN, apiUrl: process.env.GITHUB_API_URL, developBranch: process.env.GITHUB_DEVELOP_BRANCH }), appUrl = process.env.APP_URL || '', trustProxy = process.env.TRUST_PROXY === 'true', webhookSecret = process.env.GITHUB_WEBHOOK_SECRET || '', mergeCheckMinutes = Number(process.env.GITHUB_MERGE_CHECK_MINUTES ?? 5) } = {}) {
   const db = openDatabase(filename);
   try { seedUsers(db, seedPassword, initialUsers); } catch (e) { db.close(); throw e; }
   const loginLimit = limiter(10, 15 * 60 * 1000), publicLimit = limiter(20, 60 * 60 * 1000), trackLimit = limiter(30, 60 * 60 * 1000);
@@ -71,6 +72,31 @@ function createApp({ filename = process.env.DB_PATH || path.join(__dirname, 'dat
     if (!result.ok) console.error(`GitHub: no se pudo sincronizar la issue de ${id}: ${result.message}`);
     return tx(() => S.recordIssue(db, id, result));
   }
+  // Cierre automático al fusionar el PR: se comprueba al registrar la revisión «Conforme», al abrir el expediente,
+  // cada GITHUB_MERGE_CHECK_MINUTES minutos y, si se configura el webhook, en cuanto GitHub avisa de la fusión.
+  async function checkMerge(id) {
+    const r = S.issueData(db, id);
+    if (!github.configured || !S.readyToAutoClose(r)) return r;
+    const v = await github.verify('Pull request', `#${r.pullRequest.number}`, '');
+    const before = r.history.length;
+    const updated = tx(() => S.autoClose(db, id, v));
+    if (!updated) return r;
+    return updated.status === 'Cerrada' ? syncIssue(id, before) : updated;
+  }
+  let checking = false;
+  async function checkAllMerges(pull) {
+    if (checking && !pull) return;
+    checking = true;
+    try { for (const c of S.autoCloseCandidates(db)) if (!pull || c.pull === pull) await checkMerge(c.id).catch(e => console.error(`GitHub: no se pudo comprobar la fusión de ${c.id}: ${e.message}`)); }
+    finally { checking = false; }
+  }
+  const mergeTimer = github.configured && mergeCheckMinutes > 0 ? setInterval(() => checkAllMerges(), mergeCheckMinutes * 60000) : null;
+  mergeTimer?.unref();
+  const signed = (body, signature) => {
+    const expected = Buffer.from(`sha256=${createHmac('sha256', webhookSecret).update(body).digest('hex')}`);
+    const given = Buffer.from(String(signature || ''));
+    return given.length === expected.length && timingSafeEqual(given, expected);
+  };
   const server = http.createServer(async (req, res) => {
     res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('Referrer-Policy', 'same-origin'); res.setHeader('X-Frame-Options', 'DENY');
     res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
@@ -93,6 +119,18 @@ function createApp({ filename = process.env.DB_PATH || path.join(__dirname, 'dat
         if (origin && origin !== `${secureCookies ? 'https' : 'http'}://${host}`) fail(403, 'Origen no permitido.');
       }
       // ---------- Rutas sin sesión ----------
+      // Webhook de GitHub (evento pull_request): firmado con GITHUB_WEBHOOK_SECRET; sin el secreto, la ruta no existe.
+      if (route === '/api/github/webhook' && method === 'POST' && webhookSecret) {
+        const chunks = []; let size = 0;
+        for await (const chunk of req) { size += chunk.length; if (size > 2 * MB) fail(413, 'Evento demasiado grande.'); chunks.push(chunk); }
+        const body = Buffer.concat(chunks);
+        if (!signed(body, req.headers['x-hub-signature-256'])) fail(401, 'Firma del webhook inválida.');
+        let event; try { event = JSON.parse(body.toString('utf8')); } catch { fail(400, 'JSON inválido.'); }
+        const fromRepo = String(event?.repository?.full_name || '').toLowerCase() === github.repo.toLowerCase();
+        const merged = req.headers['x-github-event'] === 'pull_request' && event.action === 'closed' && event.pull_request?.merged === true;
+        if (fromRepo && merged) await checkAllMerges(Number(event.pull_request.number));
+        json(200, { ok: true, handled: fromRepo && merged }); return;
+      }
       if (route === '/api/catalog' && method === 'GET') { json(200, catalog()); return; }
       if (route === '/api/auth/login' && method === 'POST') {
         const data = await readJson(req), attempt = loginLimit(ip);
@@ -142,7 +180,11 @@ function createApp({ filename = process.env.DB_PATH || path.join(__dirname, 'dat
       let m = /^\/api\/requests\/((?:CRF|SCR)-\d+)(?:\/([a-z-]+))?$/.exec(route);
       if (m) {
         const [, id, action] = m;
-        if (!action && method === 'GET') { json(200, S.requestDetail(db, id, user)); return; }
+        if (!action && method === 'GET') {
+          const current = S.requestDetail(db, id, user).request;
+          if (S.readyToAutoClose(current)) await checkMerge(current.id).catch(e => console.error(`GitHub: no se pudo comprobar la fusión de ${current.id}: ${e.message}`));
+          json(200, S.requestDetail(db, id, user)); return;
+        }
         if (action === 'github-commits' && method === 'GET') {
           const r = S.requestDetail(db, id, user).request;
           if (!r.workBranch) { json(200, { ok: false, message: 'Todavía no hay rama de trabajo.', commits: [] }); return; }
@@ -192,6 +234,10 @@ function createApp({ filename = process.env.DB_PATH || path.join(__dirname, 'dat
             const result = await github.createTag(current.evaluation.releaseVersion, { pullNumber: current.pullRequest.number, branch: current.workBranch?.name });
             if (github.configured && !result.ok) fail(result.status === 'no encontrada' ? 409 : 400, result.message, 'tag');
             data[S.GITHUB_RESULT] = result;
+          } else if (name === 'close' && data.result === 'Exitoso') {
+            // El cierre exitoso exige el PR fusionado: se consulta en GitHub antes de la transacción.
+            const current = S.requestDetail(db, id, user).request;
+            if (current.pullRequest && github.configured) data[S.GITHUB_RESULT] = await github.verify('Pull request', `#${current.pullRequest.number}`, '');
           } else if (name === 'pull-request') {
             const current = S.preflight(db, id, user, name, data);
             const base = String(data.base || '').trim() || current.workBranch.base;
@@ -210,7 +256,10 @@ function createApp({ filename = process.env.DB_PATH || path.join(__dirname, 'dat
           const before = name === 'delete' ? 0 : S.issueData(db, id).history.length;
           const r = tx(() => S.mutate(db, id, name, user, data));
           if (r && name === 'decision') await openIssue(r.id);
-          json(200, { request: r ? await syncIssue(r.id, before) : r, store: store() }); return;
+          let result = r ? await syncIssue(r.id, before) : r;
+          // Si el PR ya estaba fusionado, la revisión «Conforme» cierra la solicitud en el acto.
+          if (r && name === 'review' && S.readyToAutoClose(r)) result = await checkMerge(r.id).catch(() => result);
+          json(200, { request: result, store: store() }); return;
         }
       }
       m = /^\/api\/attachments\/([a-f0-9]{24})$/.exec(route);
@@ -252,7 +301,7 @@ function createApp({ filename = process.env.DB_PATH || path.join(__dirname, 'dat
       if (!res.headersSent) json(status, { error: message, ...(error?.field && status < 500 ? { field: error.field } : {}) }); else res.end();
     }
   });
-  server.on('close', () => db.close());
+  server.on('close', () => { if (mergeTimer) clearInterval(mergeTimer); db.close(); });
   return { server, db };
 }
 if (require.main === module) {
