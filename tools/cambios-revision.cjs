@@ -428,4 +428,21 @@ function toRequest(c) {
   };
 }
 
-module.exports = { CAMBIOS, toRequest };
+// Quién presenta cada solicitud con su cuenta de desarrollador, repartidas por área.
+// Es el solicitante, no el desarrollador asignado: la asignación la decide el CCC al aprobar.
+const SOLICITANTES = {
+  // C-01 queda con Edwin porque el CCC ya la recibió con su cuenta.
+  Edwin: ['C-01', 'C-30', 'W-01', 'C-22', 'C-23', 'C-24', 'C-11', 'C-12', 'C-25', 'C-32'],   // chofer, Wallet, reservas y boletos, transversales
+  Leslie: ['C-02', 'C-03', 'C-04', 'C-05', 'C-06', 'C-17', 'C-18', 'C-19', 'A-04', 'A-05'],  // hojas de ruta y frecuencias
+  Pablo: ['C-07', 'C-08', 'C-09', 'C-15', 'C-16', 'C-20', 'C-26', 'A-02'],           // buses y plantillas de asientos
+  Shirley: ['C-10', 'C-13', 'C-14', 'C-21', 'C-27', 'C-28', 'C-29', 'C-31', 'A-01', 'A-03', 'A-06'] // cooperativas y búsqueda
+};
+for (const [name, ids] of Object.entries(SOLICITANTES)) for (const id of ids) {
+  const c = CAMBIOS.find(x => x.id === id);
+  if (!c || c.by) throw new Error(`Reparto de solicitantes inválido: ${id}`);
+  c.by = name;
+}
+const sinSolicitante = CAMBIOS.filter(c => !c.by).map(c => c.id);
+if (sinSolicitante.length) throw new Error(`Sin solicitante: ${sinSolicitante.join(', ')}`);
+
+module.exports = { CAMBIOS, toRequest, SOLICITANTES };
