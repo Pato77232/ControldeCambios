@@ -129,6 +129,8 @@ Puedes registrar las pruebas de tu propio cambio, pero el sistema lo marca como 
 | Leslie | Shirley |
 | Shirley | Leslie |
 
+David (CCC) también puede registrar pruebas, el resultado de la ronda y la revisión postimplementación de cualquier solicitud, como verificación independiente. Si lo hace, avisa a la pareja para no duplicar el trabajo.
+
 **Quien prueba:**
 
 1. Descarga la rama del PR y prueba en local o en el entorno de pruebas:
@@ -167,9 +169,10 @@ Si el cambio rompe algo después de fusionar, ejecuta el **plan de backout** de 
 ## 6. Qué hace David (CCC) durante la implementación
 
 - Decide las **desviaciones de alcance** (autoriza o no tocar un módulo extra).
+- Puede **ejecutar y registrar pruebas** y la **revisión postimplementación**, en lugar de la pareja o además de ella.
 - Puede **reasignar** una solicitud, indicando el motivo.
 - Puede **reabrir** una solicitud cerrada si aparece un problema.
-- No se asigna cambios: quien autoriza no implementa.
+- No se asigna cambios: quien autoriza no implementa (sí puede verificar lo implementado).
 
 ## 7. Resumen rápido
 
