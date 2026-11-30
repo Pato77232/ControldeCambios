@@ -76,6 +76,9 @@ En **Mis tareas** le aparece cada paso pendiente:
 2. Completar la **ficha del CCC** (análisis y planificación). Puede guardarla como borrador.
 3. **Decidir:** aprobar, aprobar con condiciones, pedir más información o rechazar.
 4. **Asignar** un desarrollador. Si hace falta, puede reasignar indicando el motivo.
+5. Si después de aprobar detecta un error en el **plan de rollout o de backout** (por ejemplo, la rama hacia la que va el PR), lo corrige en **Ficha del CCC → Corregir la planificación**, indicando el motivo. La decisión, las condiciones y la asignación no cambian. El expediente muestra el aviso de la corrección y la auditoría guarda el texto anterior.
+
+Recuerda la rama base: un cambio normal o estándar va en `feature/` desde `develop` y su PR va a **develop**; solo una emergencia va en `hotfix/` desde `main` y su PR va a **main**.
 
 ### Si te piden más información
 

@@ -9,6 +9,7 @@
 //   node tools/evaluar-cambios.cjs --prueba          # muestra la decisión y el responsable de cada una; no envía nada
 //   node tools/evaluar-cambios.cjs                   # procesa todas
 //   node tools/evaluar-cambios.cjs --solo C-01,C-30
+//   node tools/evaluar-cambios.cjs --corregir-planes # reescribe rollout y backout de las ya aprobadas (rama base de Git Flow)
 //
 // Criterio del CCC:
 // - Con decisiones pendientes del equipo: «Aprobado con condiciones»; la condición es resolverlas antes de implementar.
@@ -21,6 +22,7 @@ const { CAMBIOS } = require('./cambios-revision.cjs');
 
 const args = process.argv.slice(2);
 const dryRun = args.includes('--prueba');
+const fixPlans = args.includes('--corregir-planes');
 const soloIdx = args.indexOf('--solo');
 const solo = soloIdx >= 0 ? new Set((args[soloIdx + 1] || '').toUpperCase().split(',').filter(Boolean)) : null;
 const base = (process.env.APP_URL || 'http://127.0.0.1:3000').replace(/\/+$/, '');
@@ -53,11 +55,17 @@ const RISKS = {
 const addDays = n => { const d = new Date(); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
 const dependsOn = c => (/^Depende de (.+)\.$/.exec(c.pending || '') || [])[1]?.split(/\s+y\s+|,\s*/) || [];
 
+// Git Flow: un cambio normal o estándar sale de develop en una rama feature/ y su PR va a develop; llega a main
+// con la siguiente versión. Una emergencia sale de main en una rama hotfix/, su PR va a main y se publica con tag.
 function plan(c) {
   const verify = c.criteria.map((x, i) => `${i + 1}. ${x}`).join('\n');
+  const hotfix = c.itil === 'Emergencia', b = hotfix ? 'main' : 'develop';
+  const last = hotfix
+    ? `Publicar el tag ${HOTFIX[c.id] || 'del hotfix'} sobre main e integrar main en develop.`
+    : `Desplegar en ${c.env === 'Producción' ? 'producción cuando develop se integre en main con la siguiente versión' : 'el entorno de pruebas desde develop'}.`;
   return {
-    rolloutPlan: `Objetivo: ${c.result || c.title}.\n\nActividades:\n1. Crear la rama de trabajo desde main y, si hay cambios de datos, la migración con su reversión.\n2. Implementar el cambio en ${c.modules.join(', ')} (backend /api/v1 y pantallas de frontend/pages).\n3. Agregar o actualizar las pruebas del módulo y ejecutar la suite completa.\n4. Abrir el pull request hacia main con la referencia ${c.id} y desplegar en ${c.env === 'Producción' ? 'producción tras la revisión' : 'el entorno de pruebas'}.\n\nVerificaciones (criterios de aceptación):\n${verify}`,
-    backoutPlan: `Activación: falla cualquiera de los criterios de aceptación o aparece un error en ${c.modules.join(', ')} después del despliegue.\n\nAcciones:\n1. Revertir el commit de fusión del pull request en main.\n2. Si hubo migración, ejecutar su reversión y comprobar que los datos existentes quedan como antes.\n3. Volver a desplegar la versión anterior.\n\nVerificación: las funciones del módulo se comportan como antes del cambio y la suite de pruebas pasa.`
+    rolloutPlan: `Objetivo: ${c.result || c.title}.\n\nActividades:\n1. Crear la rama \`${hotfix ? 'hotfix' : 'feature'}/\` desde ${b} y, si hay cambios de datos, la migración con su reversión.\n2. Implementar el cambio en ${c.modules.join(', ')} (backend /api/v1 y pantallas de frontend/pages).\n3. Agregar o actualizar las pruebas del módulo y ejecutar la suite completa.\n4. Abrir el pull request hacia ${b} con la referencia ${c.id}; fusionarlo solo después de las pruebas y la revisión «Conforme».\n5. ${last}\n\nVerificaciones (criterios de aceptación):\n${verify}`,
+    backoutPlan: `Activación: falla cualquiera de los criterios de aceptación o aparece un error en ${c.modules.join(', ')} después del despliegue.\n\nAcciones:\n1. Revertir el commit de fusión del pull request en ${b}${hotfix ? ' e integrar la reversión en develop' : ' (y en main si ya se publicó una versión con el cambio)'}.\n2. Si hubo migración, ejecutar su reversión y comprobar que los datos existentes quedan como antes.\n3. Volver a desplegar la versión anterior.\n\nVerificación: las funciones del módulo se comportan como antes del cambio y la suite de pruebas pasa.`
   };
 }
 
@@ -95,6 +103,7 @@ function decision(c, r) {
     : { decision: 'Aprobado', feasibility: 'Viable', justification: 'Cambio viable y alineado con la revisión del proyecto.' };
 }
 const responsible = c => c.dev || c.by;
+const PLAN_STATES = ['Aprobada', 'Aprobada con condiciones', 'Asignada', 'En implementación', 'Correcciones requeridas', 'En pruebas', 'En revisión'];
 
 async function main() {
   if (dryRun) {
@@ -133,6 +142,16 @@ async function main() {
   for (const c of items) {
     let r = requests.find(x => x.title.startsWith(`${c.id} ·`));
     if (!r) { console.log(`? ${c.id} no está registrada todavía`); tally['Sin registrar'] = (tally['Sin registrar'] || 0) + 1; continue; }
+    if (fixPlans) {
+      if (!PLAN_STATES.includes(r.status)) { console.log(`= ${c.id} ${r.id}: ${r.status} (no aplica)`); continue; }
+      const p = plan(c), e = r.evaluation || {};
+      if (e.rolloutPlan === p.rolloutPlan && e.backoutPlan === p.backoutPlan) { console.log(`= ${c.id} ${r.id}: el plan ya está correcto`); tally['Sin cambios'] = (tally['Sin cambios'] || 0) + 1; continue; }
+      try {
+        await post(r, 'plan-correction', { ...p, correctionReason: `Rama base según Git Flow: el PR de ${c.itil === 'Emergencia' ? 'un hotfix va a main' : 'una rama feature va a develop, no a main'}.` });
+        console.log(`+ ${c.id} ${r.id}: plan corregido (${r.status})`); tally['Plan corregido'] = (tally['Plan corregido'] || 0) + 1;
+      } catch (error) { console.log(`! ${c.id} ${r.id}: ${error.message}`); failed++; }
+      continue;
+    }
     const d = decision(c, r), steps = [];
     try {
       for (let guard = 0; guard < 8; guard++) {

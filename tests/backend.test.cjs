@@ -276,6 +276,16 @@ test('ejecución: asignación, implementación, desviación, pruebas fallidas, r
     const reassigned = await t.david.ok(id, 'assign', { developerId: 'team-shirley', reason: 'Edwin pasa a otro cambio.' });
     assert.equal(reassigned.assignments.length, 2); assert.ok(reassigned.assignments[0].releasedAt);
     await t.david.ok(id, 'assign', { developerId: 'team-edwin', reason: 'Edwin vuelve a estar disponible.' });
+    // Corrección de la planificación después de aprobar: solo el CCC, con motivo, sin tocar la decisión ni la asignación.
+    const fixedRollout = 'Crear la rama feature/ desde develop, implementar el cambio, ejecutar la suite y abrir el pull request hacia develop.';
+    assert.equal((await t.edwin.act(id, 'plan-correction', { rolloutPlan: fixedRollout, correctionReason: 'La rama base es develop.' })).status, 403);
+    assert.equal((await t.david.act(id, 'plan-correction', { rolloutPlan: fixedRollout })).status, 400, 'exige motivo');
+    assert.equal((await t.david.act(id, 'plan-correction', { rolloutPlan: 'corto', correctionReason: 'La rama base es develop.' })).status, 400, 'plan incompleto');
+    const fixed = await t.david.ok(id, 'plan-correction', { rolloutPlan: fixedRollout, correctionReason: 'La rama base es develop.' });
+    assert.equal(fixed.status, 'Asignada'); assert.equal(fixed.evaluation.rolloutPlan, fixedRollout);
+    assert.equal(fixed.evaluation.planCorrections.length, 1); assert.deepEqual(fixed.evaluation.planCorrections[0].fields, ['Plan de rollout']);
+    assert.equal(fixed.assignments.at(-1).developerId, 'team-edwin');
+    assert.equal((await t.david.act(id, 'plan-correction', { rolloutPlan: fixedRollout, correctionReason: 'La rama base es develop.' })).status, 400, 'sin cambios');
     assert.equal((await t.shirley.act(id, 'start')).status, 403, 'responsable anterior');
     assert.equal((await t.edwin.act(id, 'start')).status, 400, 'debe confirmar las condiciones');
     await t.edwin.ok(id, 'start', { conditionsAcknowledged: true });
