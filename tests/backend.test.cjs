@@ -291,6 +291,13 @@ test('ejecución: asignación, implementación, desviación, pruebas fallidas, r
     await t.edwin.ok(id, 'start', { conditionsAcknowledged: true });
     assert.equal((await t.edwin.act(id, 'send-to-tests')).status, 409, 'sin actividades');
     await t.edwin.ok(id, 'activity', { description: 'Lógica de cancelación', hours: 6 });
+    // Eliminar una actividad de la ronda en curso: solo el implementador; queda en la auditoría y su código no se reutiliza.
+    await t.edwin.ok(id, 'activity', { description: 'Actividad registrada por error', hours: 1 });
+    assert.equal((await t.pablo.act(id, 'activity-delete', { activityId: 'ACT-2' })).status, 403);
+    assert.equal((await t.edwin.act(id, 'activity-delete', { activityId: 'ACT-9' })).status, 404);
+    const removed = await t.edwin.ok(id, 'activity-delete', { activityId: 'ACT-2' });
+    assert.deepEqual(removed.implementation.rounds.at(-1).activities.map(a => a.id), ['ACT-1']);
+    assert.ok(removed.history.some(h => h.action === 'Eliminación de actividad' && h.note.includes('registrada por error')));
     assert.equal((await t.edwin.act(id, 'git', { kind: 'Commit', value: 'no-es-un-sha' })).status, 400);
     assert.equal((await t.edwin.act(id, 'git', { kind: 'Pull request', value: 'abc', url: 'https://github.com/org/repo/issues/4' })).status, 400);
     const git = await t.edwin.ok(id, 'git', { kind: 'Pull request', value: '#4', url: 'https://github.com/org/repo/pull/4' });
@@ -329,7 +336,9 @@ test('ejecución: asignación, implementación, desviación, pruebas fallidas, r
     assert.equal(failed.status, 'Correcciones requeridas');
     assert.equal((await t.edwin.act(id, 'close', { result: 'Exitoso', summary: 'Intento de cierre.' })).status, 409);
     await t.edwin.ok(id, 'start', { note: 'Corrección', conditionsAcknowledged: true });
-    await t.edwin.ok(id, 'activity', { description: 'Corrección del error 500', hours: 2 });
+    const again = await t.edwin.ok(id, 'activity', { description: 'Corrección del error 500', hours: 2 });
+    assert.equal(again.implementation.rounds.at(-1).activities[0].id, 'ACT-3', 'no reutiliza el código eliminado');
+    assert.equal((await t.edwin.act(id, 'activity-delete', { activityId: 'ACT-1' })).status, 404, 'las de rondas anteriores no se eliminan');
     await t.edwin.ok(id, 'send-to-tests');
     const t2 = await t.pablo.ok(id, 'test', { name: 'Cancelar', expected: 'Cancelado', obtained: 'Cancelado', status: 'Superada' });
     assert.equal(t2.tests.length, 2); assert.equal(t2.tests[0].status, 'Fallida');

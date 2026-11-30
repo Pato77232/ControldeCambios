@@ -392,9 +392,23 @@ function activityAction(db, r, user, data) {
   requireAssignee(r, user);
   requireState(r, ['En implementación']);
   const round = currentRound(r);
-  const activity = { id: `ACT-${r.implementation.rounds.reduce((n, x) => n + x.activities.length, 0) + 1}`, date: isoDate(str(data, 'date', { max: 10 }), 'Fecha de la actividad') || localDate(), description: str(data, 'description', { required: true, min: 5, max: 3000, label: 'Descripción de la actividad' }), hours: num(data, 'hours', { label: 'Tiempo utilizado (horas)', max: 1000 }), status: pick(data.status || 'Completada', C.ACTIVITY_STATES, 'un estado de actividad', { field: 'status' }), observations: str(data, 'observations', { max: 2000 }), evidence: str(data, 'evidence', { max: 1000 }), by: user.name, at: now() };
+  // El número sigue al mayor usado, para no reutilizar el código de una actividad eliminada.
+  const used = r.implementation.rounds.flatMap(x => x.activities).map(a => Number(String(a.id).replace(/\D/g, '')) || 0).concat(r.implementation.deletedActivities || 0);
+  const activity = { id: `ACT-${Math.max(0, ...used) + 1}`, date: isoDate(str(data, 'date', { max: 10 }), 'Fecha de la actividad') || localDate(), description: str(data, 'description', { required: true, min: 5, max: 3000, label: 'Descripción de la actividad' }), hours: num(data, 'hours', { label: 'Tiempo utilizado (horas)', max: 1000 }), status: pick(data.status || 'Completada', C.ACTIVITY_STATES, 'un estado de actividad', { field: 'status' }), observations: str(data, 'observations', { max: 2000 }), evidence: str(data, 'evidence', { max: 1000 }), by: user.name, at: now() };
   round.activities.push(activity);
   log(db, r, user, 'Registro de actividad', `${activity.id}: ${activity.description} (${activity.status}).`);
+}
+// El implementador puede eliminar una actividad de la ronda en curso mientras implementa. La auditoría conserva
+// su contenido; el código no se reutiliza.
+function deleteActivity(db, r, user, data) {
+  requireAssignee(r, user);
+  requireState(r, ['En implementación']);
+  const round = currentRound(r), id = str(data, 'activityId', { required: true, max: 20, label: 'Actividad' });
+  const index = round.activities.findIndex(a => a.id === id);
+  if (index < 0) fail(404, 'La actividad no existe en la ronda en curso; las de rondas anteriores ya fueron enviadas a pruebas.');
+  const [a] = round.activities.splice(index, 1);
+  r.implementation.deletedActivities = Math.max(r.implementation.deletedActivities || 0, Number(id.replace(/\D/g, '')) || 0);
+  log(db, r, user, 'Eliminación de actividad', `${a.id}: ${a.description} (${a.status}${a.evidence ? `; evidencia: ${a.evidence}` : ''}).`);
 }
 function gitAction(db, r, user, data) {
   requireAssignee(r, user);
@@ -736,6 +750,7 @@ function mutate(db, id, action, user, data) {
     case 'assign': assignAction(db, r, number, user, data); break;
     case 'start': startImplementation(db, r, user, data); break;
     case 'activity': activityAction(db, r, user, data); break;
+    case 'activity-delete': deleteActivity(db, r, user, data); break;
     case 'git': gitAction(db, r, user, data); break;
     case 'git-refresh': gitRefreshAction(db, r, user, data); break;
     case 'branch': branchAction(db, r, user, data); break;
