@@ -53,9 +53,11 @@ const callout = (kind, html) => `<div class="callout callout-${kind}" role="${ki
 // Las columnas de texto libre se ajustan en varias líneas; la columna de acciones (cabecera vacía) queda estrecha
 // para que sus botones se vean sin desplazar la tabla.
 const WRAP_COLUMNS = new Set(['Descripción', 'Evidencia / observaciones', 'Observaciones', 'Incidencia / observaciones', 'Motivo', 'Acciones', 'Mensaje', 'Justificación', 'Detalle', 'Esperado', 'Obtenido', 'Evidencia', 'Anterior', 'Nuevo']);
+// Listas cortas (módulos) y nombres de personas también se ajustan, con un ancho menor, para no empujar el estado y las acciones.
+const LIST_COLUMNS = new Set(['Módulo', 'Módulos', 'Módulos afectados', 'Solicitante', 'Desarrollador']);
 const table = (headers, rows, empty = 'Sin registros.') => {
   if (!rows.length) return `<p class="hint">${esc(empty)}</p>`;
-  const cls = headers.map(h => (h === '' ? ' class="cell-actions"' : WRAP_COLUMNS.has(h) ? ' class="cell-text"' : ''));
+  const cls = headers.map(h => (h === '' ? ' class="cell-actions"' : WRAP_COLUMNS.has(h) ? ' class="cell-text"' : LIST_COLUMNS.has(h) ? ' class="cell-list"' : ''));
   return `<div class="table-wrap"><table><thead><tr>${headers.map((h, i) => `<th${cls[i]}>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${r.map((c, i) => `<td${cls[i] || ''}>${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
 };
 function setNavCount() { const el = document.querySelector('#nav-count'); if (el) el.textContent = currentUser ? store.requests.length : ''; }

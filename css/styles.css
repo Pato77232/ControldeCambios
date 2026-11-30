@@ -423,6 +423,12 @@ tbody tr:last-child td {
   overflow-wrap:anywhere;
   line-height:1.5
 }
+.cell-list {
+  white-space:normal;
+  min-width:110px;
+  max-width:230px;
+  line-height:1.5
+}
 .cell-actions {
   width:1%;
   text-align:right
