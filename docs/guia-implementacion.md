@@ -133,6 +133,7 @@ David (CCC) también puede registrar pruebas, el resultado de la ronda y la revi
 
 **Quien prueba:**
 
+0. Opcional: pulsa **Descargar resumen** en el expediente y úsalo con la IA para preparar las pruebas. Detalles en la [guía de uso](guia-uso.md).
 1. Descarga la rama del PR y prueba en local o en el entorno de pruebas:
    ```powershell
    git fetch origin

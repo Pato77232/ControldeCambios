@@ -98,7 +98,26 @@ El paso a paso con los comandos de Git está en la [guía de implementación](gu
 
 ### Pruebas (la pareja o David)
 
-Con la solicitud «En pruebas», abre el expediente:
+Con la solicitud «En pruebas», abre el expediente.
+
+**Apoyo con IA (opcional).** El botón **Descargar resumen**, arriba del expediente, descarga `CRF-000NNN-resumen.md`. El archivo trae:
+
+- la solicitud y la especificación;
+- los criterios de aceptación y las condiciones del CCC;
+- los módulos autorizados y los planes;
+- la rama, el PR y los commits leídos de GitHub;
+- las actividades y las pruebas ya registradas;
+- al final, instrucciones listas para un asistente de IA.
+
+Para usarlo:
+
+1. Pasa al asistente el resumen junto con el diff de la rama. El comando exacto viene al final del resumen.
+2. Pídele que proponga una prueba por criterio y que diga si se cumple cada criterio y cada condición.
+3. **Ejecuta tú las pruebas y registra los resultados a mano en el expediente.** La IA ayuda a preparar y revisar; no sustituye la ejecución ni el registro.
+
+El resumen no incluye correos ni datos de contacto. Aun así, no subas a herramientas externas información que el equipo considere privada.
+
+Los pasos en el expediente son:
 
 1. **Registrar ejecución de prueba:** una por cada criterio de aceptación. Registra:
    - el criterio que verifica;
