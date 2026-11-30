@@ -526,6 +526,8 @@ function renderDetail() {
   const owner = r.ownerId === currentUser.id, editable = owner && r.status === 'Registrada';
   const auth = authorization(r), round = r.implementation?.rounds?.at(-1);
   const actions = [];
+  // Resumen descargable para preparar pruebas y revisión (por ejemplo, como contexto para un asistente de IA).
+  if (currentUser.role !== 'usuario') actions.push(`<a class="btn" href="/api/requests/${esc(r.id)}/summary" download="${esc(r.id)}-resumen.md" title="Descarga en Markdown la solicitud, lo que hay que verificar, la implementación y las pruebas">${icon('save')} Descargar resumen</a>`);
   if (ccc && r.status !== 'Cerrada') actions.push(`<a class="btn" href="#editar/${esc(r.id)}">${icon('edit')} Corregir solicitud</a>`);
   if (editable) actions.push(`<a class="btn" href="#editar/${esc(r.id)}">${icon('edit')} Editar</a><button class="btn danger" id="delete-request" type="button">${icon('trash')} Eliminar</button>`);
   if (ccc && ['En análisis', 'En planificación', 'Pendiente de aprobación', 'Aprobada', 'Aprobada con condiciones', 'Asignada'].includes(r.status)) actions.push(`<a class="btn primary" href="#ficha/${esc(r.id)}">${icon('shield')} Ficha del CCC</a>`);

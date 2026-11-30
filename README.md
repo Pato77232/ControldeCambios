@@ -98,6 +98,7 @@ Concentrar análisis y autorización en el CCC es una simplificación académica
 - **Panel con filtros** por fechas, usuario, estado, módulo, tipo ITIL y prioridad, y **sección de auditoría** en cada expediente con la rama, el PR, la versión y los commits leídos de GitHub.
 - **Panel de auditoría:** solicitudes frente a cambios realizados (cerrados con éxito); gráficos de barras y de dona por tipo (estándar, normal, emergencia, pendientes) y por estado; cambios realizados por integrante y filtro por integrante («¿cuántos cambios estándar hizo Pablo?»); estadísticas de control de versiones (ramas, PR, tags, issues y commits).
 - **Hotfix:** en un cambio de emergencia la versión es obligatoria y el desarrollador la publica directamente como tag en GitHub antes de pruebas.
+- **Resumen descargable** de cada solicitud en Markdown (`GET /api/requests/:id/summary`), con lo que hay que verificar, la implementación y las pruebas, para preparar las pruebas con ayuda de una IA.
 - **Pruebas, revisión y cierre** en una sola sección del expediente. Las ejecuciones de prueba se conservan y las fallidas devuelven la solicitud a correcciones.
 - **Revisión postimplementación**, **backout ejecutado** (documentado, no simulado) y **cierre** exitoso, fallido o incompleto, separado del resultado de autorización y del administrativo. El CCC puede reabrir una solicitud cerrada.
 - **Auditoría persistente** de solo inserción, un panel por rol y **reportes** con filtros, gráficos, métricas calculadas con datos reales y exportación a CSV.

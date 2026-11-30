@@ -612,6 +612,16 @@ test('GitHub: issue al aprobar, asignación, rama y PR del cambio, y verificaci�
     assert.equal(autoClosed.status, 'Cerrada'); assert.equal(autoClosed.closure.result, 'Exitoso'); assert.equal(autoClosed.closure.automatic, true);
     assert.equal(autoClosed.pullRequest.state, 'fusionado'); assert.match(autoClosed.closure.summary, /se fusionó en GitHub/);
     assert.equal(issue.state, 'closed'); assert.equal(issue.state_reason, 'completed'); assert.ok(issue.labels.some(l => l.name === 'estado: cerrada'));
+    // Resumen descargable en Markdown: solicitud, criterios, implementación con commits y pruebas, sin correos.
+    const sum = await t.pablo.call(`/api/requests/${id}/summary`);
+    assert.equal(sum.status, 200); assert.match(sum.headers.get('content-type'), /text\/markdown/);
+    assert.match(sum.headers.get('content-disposition'), new RegExp(`${id}-resumen\.md`));
+    const mdText = sum.data.toString('utf8');
+    assert.match(mdText, new RegExp(`^# ${id} · Cancelación técnica`)); assert.match(mdText, /## 2\. Qué hay que verificar/);
+    assert.match(mdText, /Segundo commit/); assert.match(mdText, /\| PRB-1 \| 1 \| Cancelar/); assert.match(mdText, /Instrucciones para el asistente de IA/);
+    assert.match(mdText, new RegExp(`git diff origin/develop\.\.\.origin/feature/${id}-liberar-asiento`));
+    assert.doesNotMatch(mdText, /@uta\.edu\.ec|@example\.com/, 'sin correos');
+    assert.equal((await anon.call(`/api/requests/${id}/summary`)).status, 401);
     const dash = (await t.david.call('/api/audit/dashboard?developer=team-edwin')).data;
     assert.equal(dash.selected.name, 'Edwin'); assert.equal(dash.selected.done, 1); assert.equal(dash.selected['Normal'], 1);
     assert.equal(dash.commits.total, 2, 'commits leídos de GitHub'); assert.equal(dash.versionControl.merged, 1);

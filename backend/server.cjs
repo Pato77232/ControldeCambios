@@ -8,6 +8,7 @@ const { publicUser, verifyPassword, hashPassword, seedUsers, createSession, getS
 const S = require('./service.cjs');
 const { createGithub, milestoneComment } = require('./github.cjs');
 const R = require('./reports.cjs');
+const { summaryMarkdown } = require('./summary.cjs');
 const C = require('./catalog.cjs');
 const { listAudit } = require('./audit.cjs');
 const { HttpError, fail } = S;
@@ -189,6 +190,15 @@ function createApp({ filename = process.env.DB_PATH || path.join(__dirname, 'dat
           const r = S.requestDetail(db, id, user).request;
           if (!r.workBranch) { json(200, { ok: false, message: 'Todavía no hay rama de trabajo.', commits: [] }); return; }
           json(200, await github.listCommits(r.workBranch.base, r.workBranch.name)); return;
+        }
+        // Resumen en Markdown para preparar las pruebas y la revisión (por ejemplo, como contexto para una IA).
+        if (action === 'summary' && method === 'GET') {
+          if (user.role === 'usuario') fail(403, 'El resumen está reservado al equipo técnico y al CCC.');
+          const d = S.requestDetail(db, id, user), r = d.request;
+          const commits = r.workBranch && github.configured ? await github.listCommits(r.workBranch.base, r.workBranch.name) : null;
+          const body = summaryMarkdown(r, { reviewCriteria: d.reviewCriteria, authorizedModules: d.authorizedModules, commits, repo: github.repo, appUrl });
+          res.writeHead(200, { 'Content-Type': 'text/markdown; charset=utf-8', 'Content-Disposition': `attachment; filename="${r.id}-resumen.md"`, 'Cache-Control': 'private, no-store' });
+          res.end(body); return;
         }
         if (action === 'attachments' && method === 'POST') { const data = await readJson(req, 12 * MB); const r = tx(() => S.uploadAttachments(db, id, user, data)); json(200, { request: r, store: store() }); return; }
         if (action === 'github-issue' && method === 'POST') {
