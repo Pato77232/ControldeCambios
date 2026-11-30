@@ -50,7 +50,14 @@ const listHtml = items => items?.length ? `<ol class="plain-list">${items.map(i 
 const dl = pairs => `<dl class="detail-grid">${pairs.filter(Boolean).map(([k, v, wide]) => `<div class="${wide ? 'wide' : ''}"><dt>${esc(k)}</dt><dd>${v}</dd></div>`).join('')}</dl>`;
 const card = (title, body, { subtitle = '', id = '', actions = '' } = {}) => `<section class="card" ${id ? `id="${id}"` : ''}><div class="card-head"><div><h2>${title}</h2>${subtitle ? `<p>${subtitle}</p>` : ''}</div>${actions}</div><div class="detail-body">${body}</div></section>`;
 const callout = (kind, html) => `<div class="callout callout-${kind}" role="${kind === 'danger' ? 'alert' : 'note'}">${icon(kind === 'ok' ? 'check' : kind === 'info' ? 'info' : 'warning')}<div>${html}</div></div>`;
-const table = (headers, rows, empty = 'Sin registros.') => rows.length ? `<div class="table-wrap"><table><thead><tr>${headers.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${r.map(c => `<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : `<p class="hint">${esc(empty)}</p>`;
+// Las columnas de texto libre se ajustan en varias líneas; la columna de acciones (cabecera vacía) queda estrecha
+// para que sus botones se vean sin desplazar la tabla.
+const WRAP_COLUMNS = new Set(['Descripción', 'Evidencia / observaciones', 'Observaciones', 'Incidencia / observaciones', 'Motivo', 'Acciones', 'Mensaje', 'Justificación', 'Detalle', 'Esperado', 'Obtenido', 'Evidencia', 'Anterior', 'Nuevo']);
+const table = (headers, rows, empty = 'Sin registros.') => {
+  if (!rows.length) return `<p class="hint">${esc(empty)}</p>`;
+  const cls = headers.map(h => (h === '' ? ' class="cell-actions"' : WRAP_COLUMNS.has(h) ? ' class="cell-text"' : ''));
+  return `<div class="table-wrap"><table><thead><tr>${headers.map((h, i) => `<th${cls[i]}>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${r.map((c, i) => `<td${cls[i] || ''}>${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+};
 function setNavCount() { const el = document.querySelector('#nav-count'); if (el) el.textContent = currentUser ? store.requests.length : ''; }
 
 // ---------- Markdown ----------

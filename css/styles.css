@@ -416,6 +416,17 @@ td {
 tbody tr:last-child td {
   border-bottom:0
 }
+.cell-text {
+  white-space:normal;
+  min-width:220px;
+  max-width:560px;
+  overflow-wrap:anywhere;
+  line-height:1.5
+}
+.cell-actions {
+  width:1%;
+  text-align:right
+}
 tbody tr:hover {
   background:#fcfdff
 }
