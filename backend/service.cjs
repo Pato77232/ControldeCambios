@@ -722,6 +722,7 @@ function mutate(db, id, action, user, data) {
       clarify(db, r, number, user, data);
       break;
     case 'evaluation': evaluationAction(db, r, number, user, data); break;
+    case 'plan-correction': planCorrection(db, r, user, data); break;
     case 'decision': decisionAction(db, r, number, user, data); break;
     case 'reevaluate': {
       requireCCC(r, user); requireState(r, ['Aprobada', 'Aprobada con condiciones', 'Asignada']);
@@ -754,6 +755,25 @@ function mutate(db, id, action, user, data) {
     default: fail(404, 'Acción no encontrada.');
   }
   return present(save(db, r));
+}
+// Después de aprobar, el CCC puede corregir los planes de rollout y backout sin reevaluar ni cambiar la decisión
+// (p. ej. la rama base del PR). Cada corrección queda en la ficha y en la auditoría con su motivo.
+const PLAN_KEYS = ['rolloutPlan', 'backoutPlan'];
+const PLAN_STATES = ['Aprobada', 'Aprobada con condiciones', 'Asignada', 'En implementación', 'Correcciones requeridas', 'En pruebas', 'En revisión'];
+function planCorrection(db, r, user, data) {
+  requireCCC(r, user); requireState(r, PLAN_STATES);
+  const reason = str(data, 'correctionReason', { required: true, min: 10, max: 2000, label: 'Motivo de la corrección' });
+  const before = r.evaluation || {}, next = {};
+  for (const k of PLAN_KEYS) next[k] = str(data, k, { max: 20000, label: EVAL_TEXT[k] }) || before[k] || '';
+  const missing = missingPlanning({ ...before, ...next }).filter(m => PLAN_KEYS.some(k => m.startsWith(EVAL_TEXT[k])));
+  if (missing.length) fail(400, `Para corregir los planes falta: ${missing.join('; ')}.`);
+  const changed = PLAN_KEYS.filter(k => (before[k] || '') !== next[k]);
+  if (!changed.length) fail(400, 'No hay cambios que guardar.');
+  auditChanges(db, { entityType: 'CRF', entityId: r.id, action: 'Corrección del plan', actor: user, from: r.status, to: r.status, justification: reason }, before, next, changed);
+  r.evaluation = { ...before, ...next, updatedAt: now() };
+  (r.evaluation.planCorrections ||= []).push({ by: user.name, byId: user.id, at: now(), reason, fields: changed.map(k => EVAL_TEXT[k]) });
+  notify(r, `El CCC corrigió la planificación: ${reason}`);
+  log(db, r, user, 'Corrección del plan', `${changed.map(k => EVAL_TEXT[k]).join(' y ')}. Motivo: ${reason}`);
 }
 // El CCC puede corregir cualquier CRF abierto. Los datos originales se conservan en `original`
 // y cada corrección queda registrada con su motivo y los campos modificados (RN-22, RN-35).
