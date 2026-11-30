@@ -74,6 +74,9 @@ function version(value, label, field, { allow = [], greaterThan } = {}) {
 }
 const bool = v => v === true || v === 'true' || v === 'on';
 const nextId = (items, prefix) => `${prefix}-${(items?.length || 0) + 1}`;
+// Siguiente código sin reutilizar los de elementos eliminados: sigue al mayor usado o al último eliminado.
+const idNumber = id => Number(String(id).replace(/\D/g, '')) || 0;
+const nextFreeId = (items, prefix, floor = 0) => `${prefix}-${Math.max(floor, 0, ...(items || []).map(x => idNumber(x.id))) + 1}`;
 
 // ---------- Acceso y carga ----------
 function parseCode(id) {
@@ -393,8 +396,7 @@ function activityAction(db, r, user, data) {
   requireState(r, ['En implementación']);
   const round = currentRound(r);
   // El número sigue al mayor usado, para no reutilizar el código de una actividad eliminada.
-  const used = r.implementation.rounds.flatMap(x => x.activities).map(a => Number(String(a.id).replace(/\D/g, '')) || 0).concat(r.implementation.deletedActivities || 0);
-  const activity = { id: `ACT-${Math.max(0, ...used) + 1}`, date: isoDate(str(data, 'date', { max: 10 }), 'Fecha de la actividad') || localDate(), description: str(data, 'description', { required: true, min: 5, max: 3000, label: 'Descripción de la actividad' }), hours: num(data, 'hours', { label: 'Tiempo utilizado (horas)', max: 1000 }), status: pick(data.status || 'Completada', C.ACTIVITY_STATES, 'un estado de actividad', { field: 'status' }), observations: str(data, 'observations', { max: 2000 }), evidence: str(data, 'evidence', { max: 1000 }), by: user.name, at: now() };
+  const activity = { id: nextFreeId(r.implementation.rounds.flatMap(x => x.activities), 'ACT', r.implementation.deletedActivities), date: isoDate(str(data, 'date', { max: 10 }), 'Fecha de la actividad') || localDate(), description: str(data, 'description', { required: true, min: 5, max: 3000, label: 'Descripción de la actividad' }), hours: num(data, 'hours', { label: 'Tiempo utilizado (horas)', max: 1000 }), status: pick(data.status || 'Completada', C.ACTIVITY_STATES, 'un estado de actividad', { field: 'status' }), observations: str(data, 'observations', { max: 2000 }), evidence: str(data, 'evidence', { max: 1000 }), by: user.name, at: now() };
   round.activities.push(activity);
   log(db, r, user, 'Registro de actividad', `${activity.id}: ${activity.description} (${activity.status}).`);
 }
@@ -407,7 +409,7 @@ function deleteActivity(db, r, user, data) {
   const index = round.activities.findIndex(a => a.id === id);
   if (index < 0) fail(404, 'La actividad no existe en la ronda en curso; las de rondas anteriores ya fueron enviadas a pruebas.');
   const [a] = round.activities.splice(index, 1);
-  r.implementation.deletedActivities = Math.max(r.implementation.deletedActivities || 0, Number(id.replace(/\D/g, '')) || 0);
+  r.implementation.deletedActivities = Math.max(r.implementation.deletedActivities || 0, idNumber(id));
   log(db, r, user, 'Eliminación de actividad', `${a.id}: ${a.description} (${a.status}${a.evidence ? `; evidencia: ${a.evidence}` : ''}).`);
 }
 function gitAction(db, r, user, data) {
@@ -493,7 +495,7 @@ function moduleChangeAction(db, r, user, data) {
   requireAssignee(r, user);
   requireState(r, ['En implementación']);
   const [module] = parseModules({ module: data.module }, { field: 'module', label: 'Módulo modificado', allowUnsure: false });
-  const change = { id: nextId(r.changes, 'MOD'), round: currentRound(r).n, module, operation: pick(data.operation, C.OPERATIONS, 'un tipo de operación', { field: 'operation' }), description: str(data, 'description', { required: true, min: 5, max: 3000, label: 'Descripción de la modificación' }), evidence: str(data, 'evidence', { max: 1000, label: 'Evidencia asociada' }), by: user.name, at: now() };
+  const change = { id: nextFreeId(r.changes, 'MOD', r.implementation.deletedChanges), round: currentRound(r).n, module, operation: pick(data.operation, C.OPERATIONS, 'un tipo de operación', { field: 'operation' }), description: str(data, 'description', { required: true, min: 5, max: 3000, label: 'Descripción de la modificación' }), evidence: str(data, 'evidence', { max: 1000, label: 'Evidencia asociada' }), by: user.name, at: now() };
   change.inScope = authorizedModules(r).includes(module);
   (r.changes ||= []).push(change);
   if (!change.inScope) {
@@ -501,6 +503,24 @@ function moduleChangeAction(db, r, user, data) {
     log(db, r, user, 'Desviación de alcance', `«${module}» no estaba autorizado. Requiere decisión del CCC antes de continuar.`);
   }
   log(db, r, user, 'Registro de módulo modificado', `${change.id} ${module} · ${change.operation}: ${change.description}`, { field: module, newValue: change.operation });
+}
+// El implementador puede eliminar un módulo registrado por error en la ronda en curso mientras implementa.
+// Si estaba fuera de alcance y su desviación sigue pendiente (y no queda otro registro de ese módulo), la
+// desviación se retira. La auditoría conserva lo eliminado.
+function deleteModuleChange(db, r, user, data) {
+  requireAssignee(r, user);
+  requireState(r, ['En implementación']);
+  const round = currentRound(r), id = str(data, 'changeId', { required: true, max: 20, label: 'Módulo modificado' });
+  const index = (r.changes || []).findIndex(c => c.id === id && c.round === round.n);
+  if (index < 0) fail(404, 'El módulo no está registrado en la ronda en curso; los de rondas anteriores ya fueron enviados a pruebas.');
+  const [c] = r.changes.splice(index, 1);
+  r.implementation.deletedChanges = Math.max(r.implementation.deletedChanges || 0, idNumber(id));
+  log(db, r, user, 'Eliminación de módulo modificado', `${c.id} ${c.module} · ${c.operation}: ${c.description}`, { field: c.module, oldValue: c.operation });
+  if (!c.inScope && !r.changes.some(x => x.module === c.module)) for (const d of r.deviations) {
+    if (d.module !== c.module || d.status !== 'Pendiente') continue;
+    Object.assign(d, { status: 'Retirada', decidedBy: user.name, decidedAt: now(), justification: `Se eliminó el registro ${c.id}: el módulo ya no forma parte del cambio.` });
+    log(db, r, user, 'Desviación de alcance', `${d.id} retirada: se eliminó el registro ${c.id} de «${c.module}».`);
+  }
 }
 function deviationAction(db, r, user, data) {
   requireAssignee(r, user);
@@ -598,7 +618,7 @@ function reviewAction(db, r, user, data) {
     if (lastTests?.outcome !== 'Todas superadas' || lastTests.round !== review.round) problems.push('las pruebas de la ronda actual no están todas superadas');
     if (criteriaResult.some(c => !c.met)) problems.push('hay criterios de aceptación incumplidos');
     if (conditions.some(c => !c.met)) problems.push('hay condiciones del CCC sin verificar');
-    if (r.deviations.some(d => d.status !== 'Autorizada')) problems.push('hay desviaciones de alcance no autorizadas o pendientes');
+    if (r.deviations.some(d => !['Autorizada', 'Retirada'].includes(d.status))) problems.push('hay desviaciones de alcance no autorizadas o pendientes');
     if (review.rolloutCompliance === 'No cumplido') problems.push('el rollout no se cumplió');
     if (review.pendingIssues) problems.push('hay incidencias pendientes');
     if (problems.length) fail(409, `No se puede declarar conforme: ${problems.join('; ')}.`);
@@ -757,6 +777,7 @@ function mutate(db, id, action, user, data) {
     case 'pull-request': pullRequestAction(db, r, user, data); break;
     case 'tag': tagAction(db, r, user, data); break;
     case 'module-change': moduleChangeAction(db, r, user, data); break;
+    case 'module-change-delete': deleteModuleChange(db, r, user, data); break;
     case 'deviation': deviationAction(db, r, user, data); break;
     case 'scope': scopeAction(db, r, user, data); break;
     case 'send-to-tests': sendToTests(db, r, user, data); break;

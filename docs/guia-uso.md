@@ -92,7 +92,7 @@ Desde **Mis tareas → Iniciar implementación** se abre el **Seguimiento del ca
 2. **Rama de trabajo:**
    - `feature/` desde `develop`;
    - en emergencias, `hotfix/` desde `main`.
-3. **Desarrollo:** programa, sube commits y registra **actividades** y **módulos modificados**. Si registraste una actividad por error, pulsa **Eliminar** junto a ella. Solo se pueden eliminar las de la ronda en curso, antes de enviar a pruebas; la auditoría conserva lo eliminado.
+3. **Desarrollo:** programa, sube commits y registra **actividades** y **módulos modificados**. Si registraste una actividad o un módulo por error, pulsa **Eliminar** junto a él. Solo se pueden eliminar los de la ronda en curso, antes de enviar a pruebas; la auditoría conserva lo eliminado. Si el módulo estaba fuera de alcance, su desviación pendiente queda «Retirada» y ya no bloquea el envío a pruebas.
 4. **Pull request:** «Crear en GitHub». **No lo fusiones todavía.**
 5. **Versión (tag):** solo en emergencias.
 6. **Enviar a pruebas.**
