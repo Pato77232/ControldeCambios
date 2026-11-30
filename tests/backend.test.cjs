@@ -315,6 +315,18 @@ test('ejecución: asignación, implementación, desviación, pruebas fallidas, r
     const scoped = await t.david.ok(id, 'scope', { deviationId: 'DES-1', decision: 'Autorizada', justification: 'La columna es necesaria.' });
     assert.equal(scoped.decisions.at(-1).kind, 'Ampliación de alcance'); assert.equal(scoped.decisions.at(-1).module, 'Pagos y comprobantes');
     assert.ok(scoped.changes.every(c => c.inScope)); assert.ok((await t.david.call(`/api/requests/${id}`)).data.authorizedModules.includes('Pagos y comprobantes'));
+    // Eliminar un módulo registrado por error: retira su desviación pendiente y el código no se reutiliza.
+    const wrong = await t.edwin.ok(id, 'module-change', { module: 'Notificaciones', operation: 'Modificación', description: 'Registrado por error.' });
+    assert.equal(wrong.changes.at(-1).id, 'MOD-3'); assert.equal(wrong.deviations.at(-1).status, 'Pendiente');
+    assert.equal((await t.pablo.act(id, 'module-change-delete', { changeId: 'MOD-3' })).status, 403);
+    assert.equal((await t.edwin.act(id, 'module-change-delete', { changeId: 'MOD-9' })).status, 404);
+    const unwound = await t.edwin.ok(id, 'module-change-delete', { changeId: 'MOD-3' });
+    assert.deepEqual(unwound.changes.map(c => c.id), ['MOD-1', 'MOD-2']);
+    assert.equal(unwound.deviations.at(-1).status, 'Retirada', 'la desviación pendiente se retira');
+    assert.ok(unwound.history.some(h => h.action === 'Eliminación de módulo modificado'));
+    const readded = await t.edwin.ok(id, 'module-change', { module: 'Reservas y pasajeros', operation: 'Modificación', description: 'Prueba de numeración.' });
+    assert.equal(readded.changes.at(-1).id, 'MOD-4', 'no reutiliza el código eliminado');
+    await t.edwin.ok(id, 'module-change-delete', { changeId: 'MOD-4' });
     // Rama de trabajo con formato identificador-titulo-descripcionCorta y PR desde esa rama.
     assert.equal((await t.edwin.act(id, 'send-to-tests')).status, 409, 'sin rama ni PR');
     assert.equal((await t.edwin.act(id, 'pull-request', { number: 4 })).status, 409, 'el PR requiere la rama');

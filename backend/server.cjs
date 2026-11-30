@@ -15,7 +15,7 @@ const { HttpError, fail } = S;
 
 const ROOT = path.resolve(__dirname, '..');
 const STATIC = new Map([['/', 'index.html'], ['/index.html', 'index.html'], ['/wireframe.html', 'wireframe.html'], ['/js/app.js', 'js/app.js'], ['/js/print.js', 'js/print.js'], ['/css/styles.css', 'css/styles.css']]);
-const ACTIONS = ['receive', 'validate', 'request-info', 'clarification', 'evaluation', 'plan-correction', 'decision', 'reevaluate', 'assign', 'start', 'activity', 'activity-delete', 'git', 'git-refresh', 'branch', 'pull-request', 'tag', 'module-change', 'deviation', 'scope', 'send-to-tests', 'test', 'finish-tests', 'backout', 'review', 'close', 'close-rejected', 'reopen'];
+const ACTIONS = ['receive', 'validate', 'request-info', 'clarification', 'evaluation', 'plan-correction', 'decision', 'reevaluate', 'assign', 'start', 'activity', 'activity-delete', 'git', 'git-refresh', 'branch', 'pull-request', 'tag', 'module-change', 'module-change-delete', 'deviation', 'scope', 'send-to-tests', 'test', 'finish-tests', 'backout', 'review', 'close', 'close-rejected', 'reopen'];
 const KB = 1024, MB = 1024 * KB;
 async function readJson(req, limit = 200 * KB) {
   if (!String(req.headers['content-type'] || '').startsWith('application/json')) fail(415, 'Se requiere application/json.');
