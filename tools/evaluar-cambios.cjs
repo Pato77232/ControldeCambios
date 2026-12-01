@@ -57,8 +57,22 @@ const dependsOn = c => (/^Depende de (.+)\.$/.exec(c.pending || '') || [])[1]?.s
 
 // Git Flow: un cambio normal o estándar sale de develop en una rama feature/ y su PR va a develop; llega a main
 // con la siguiente versión. Una emergencia sale de main en una rama hotfix/, su PR va a main y se publica con tag.
+const REVERT_DRILLS = new Set(['A-06']);
+// A-06 es un simulacro del procedimiento de hotfix: el defecto inducido aprobado se reproduce y
+// se verifica en el entorno de pruebas, y el hotfix se integra en main con su PR y su tag, como un
+// hotfix real de Git Flow. El código de main queda igual: el PR trae el defecto y su revert.
+function drillPlan(c, verify) {
+  const tag = HOTFIX[c.id] || 'del hotfix';
+  return {
+    rolloutPlan: `Objetivo (simulacro del procedimiento de hotfix): ${c.result || c.title}\n\nActividades:\n1. Partir de la rama del simulacro (feature/…-simulacro-…), que contiene el defecto inducido aprobado por el CCC; main no lo contiene.\n2. Reproducir el fallo en el entorno de pruebas (QA local con Docker) desde esa rama y registrar la evidencia «antes».\n3. Crear la rama hotfix/ desde la rama del simulacro y revertir el commit del defecto con git revert <hash>.\n4. Verificar en el entorno de pruebas: pruebas del módulo, suite completa y criterios de aceptación (evidencia «después»).\n5. Abrir el pull request de la rama hotfix/ hacia main con la referencia ${c.id}; fusionarlo después de las pruebas y la revisión «Conforme». El código de main no cambia: el PR incluye el defecto y su revert.\n6. Publicar el tag ${tag} sobre el commit de fusión en main e integrar main en develop.\n7. Registrar en el expediente el hash del defecto, el del revert, el PR, el tag y las evidencias de antes y después.\n\nVerificaciones (criterios de aceptación):\n${verify}`,
+    backoutPlan: `Activación: el revert no restablece el servicio en el entorno de pruebas, o aparece un fallo en ${c.modules.join(', ')} después de fusionar el hotfix en main.\n\nAcciones:\n1. Antes de fusionar: revertir el commit del revert en la rama hotfix, revisar la causa y repetir la verificación en el entorno de pruebas.\n2. Después de fusionar: revertir el commit de fusión del PR en main con un commit nuevo (sin reescribir el historial) e integrar la reversión en develop.\n3. Si el tag ${tag} ya se publicó, registrar en el expediente que esa versión quedó revertida y publicar la corrección con la siguiente versión de parche.\n\nVerificación: main y develop conservan el comportamiento correcto (el buscador o el servicio afectado funciona) y la suite de pruebas pasa.`
+  };
+}
+
 function plan(c) {
   const verify = c.criteria.map((x, i) => `${i + 1}. ${x}`).join('\n');
+  // A-06 revierte un defecto inducido; A-05 es una corrección nueva y sigue el hotfix normal desde main.
+  if (REVERT_DRILLS.has(c.id)) return drillPlan(c, verify);
   const hotfix = c.itil === 'Emergencia', b = hotfix ? 'main' : 'develop';
   const last = hotfix
     ? `Publicar el tag ${HOTFIX[c.id] || 'del hotfix'} sobre main e integrar main en develop.`
@@ -147,7 +161,7 @@ async function main() {
       const p = plan(c), e = r.evaluation || {};
       if (e.rolloutPlan === p.rolloutPlan && e.backoutPlan === p.backoutPlan) { console.log(`= ${c.id} ${r.id}: el plan ya está correcto`); tally['Sin cambios'] = (tally['Sin cambios'] || 0) + 1; continue; }
       try {
-        await post(r, 'plan-correction', { ...p, correctionReason: `Rama base según Git Flow: el PR de ${c.itil === 'Emergencia' ? 'un hotfix va a main' : 'una rama feature va a develop, no a main'}.` });
+        await post(r, 'plan-correction', { ...p, correctionReason: REVERT_DRILLS.has(c.id) ? 'Simulacro de hotfix: se reproduce y se verifica en el entorno de pruebas desde la rama con el defecto inducido, y el hotfix se integra en main con su PR y su tag.' : `Rama base según Git Flow: el PR de ${c.itil === 'Emergencia' ? 'un hotfix va a main' : 'una rama feature va a develop, no a main'}.` });
         console.log(`+ ${c.id} ${r.id}: plan corregido (${r.status})`); tally['Plan corregido'] = (tally['Plan corregido'] || 0) + 1;
       } catch (error) { console.log(`! ${c.id} ${r.id}: ${error.message}`); failed++; }
       continue;
