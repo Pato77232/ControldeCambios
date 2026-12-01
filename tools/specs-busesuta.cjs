@@ -213,7 +213,14 @@ Specs relacionadas: TENANTS-01.`],
   'A-04': ['ROUTE-SHEETS-09', `Situación actual: route_sheet_modification_logs registra modificaciones (ROUTE-SHEETS-09) pero no guarda la hoja completa de cada versión.
 Cambios: tabla route_sheet_versions (hoja, número, autor, fecha, asignaciones en JSON) creada al guardar o publicar; GET /api/v1/route-sheets/:id/versions con los mismos roles de C-06; vista de historial.
 Specs relacionadas: ROUTE-SHEETS-09, ROUTE-SHEETS-08.`],
-  'A-05': ['ROUTE-SHEETS-09', `Emergencia: habilitar el reemplazo de un bus en una hoja publicada usando modify-route-sheet-with-audit, validando que el bus nuevo esté activo y libre ese día, y registrando autor y motivo en route_sheet_modification_logs. Rama hotfix/… y tag de versión.
+  'A-05': ['ROUTE-SHEETS-09', `Cambio normal en el entorno de pruebas (rama feature/ desde develop; PR a develop; sin tag).
+Hojas de ruta: sustitución del bus de una salida en una hoja publicada con modify-route-sheet-with-audit. Valida misma cooperativa, bus activo y libre ese día y capacidad igual o mayor; registra autor, motivo, bus anterior, bus nuevo y correspondencia de asientos en route_sheet_modification_logs.
+Reservas y pasajeros (contrato público ampliado):
+- consulta de los asientos comprometidos de la salida (RESERVED o SOLD, incluidos los comprobantes en revisión) por asiento y tramo;
+- traslado de esos asientos al bus nuevo según la correspondencia, en una sola transacción. Revalida al confirmar; si algo cambió, revierte todo y no deja duplicados ni cambios parciales.
+Compras, boletos y montos se conservan.
+Buses y plantillas de asientos (FLEET-09): solo lectura de la plantilla y el tipo de asiento; no se modifica.
+Fuera de alcance: lo no definido en esta spec (reembolsos, notificaciones a pasajeros, cambios de precio).
 Specs relacionadas: ROUTE-SHEETS-09, FLEET-09.`],
   'A-06': ['SEARCH-01', `Emergencia: diagnosticar GET /api/v1/trips (search-trips.js y su lectura de route-sheets); restablecer la consulta o revertir el commit causante. Verificar con una búsqueda que tenga viajes publicados y una compra completa. Rama hotfix/… y tag de versión.
 Specs relacionadas: SEARCH-01, ROUTE-SHEETS-07.`]

@@ -382,14 +382,30 @@ const CAMBIOS = [
     pending: 'Evaluar el impacto en la persistencia y en los permisos.'
   },
   {
-    id: 'A-05', p: 'P1', itil: 'Emergencia', title: 'Sustituir un bus averiado en la hoja de ruta vigente',
-    modules: ['Hojas de ruta'], op: 'Modificación', env: 'Producción',
-    description: 'En operación, la hoja de ruta vigente impide sustituir un bus averiado y quedan salidas próximas sin unidad. Restaurar la edición de la hoja o habilitar el reemplazo aprobado para recuperar la operación.',
-    justification: 'Las salidas sin unidad afectan directamente a los pasajeros con boletos vendidos. Es necesario recuperar la operación de inmediato.',
-    result: 'El personal puede reemplazar el bus averiado y las salidas próximas quedan cubiertas.',
-    criteria: ['Se puede reemplazar el bus averiado por otro activo en la hoja vigente.', 'Las salidas afectadas quedan con unidad asignada.', 'El reemplazo queda registrado con su autor y motivo.'],
-    source: 'Caso adicional para la práctica · inspirado en 57:06',
-    pending: 'Se activa como emergencia solo si se verifica el incidente descrito.'
+    // Ampliada el 01/12/2026: deja de ser un simulacro de emergencia. Es un cambio normal que se despliega y
+    // verifica en el entorno de pruebas, con Reservas y pasajeros en el alcance y la flota solo consultada.
+    id: 'A-05', p: 'P1', itil: 'Normal', sub: 'mayor', title: 'Sustituir un bus averiado en la hoja de ruta vigente',
+    modules: ['Hojas de ruta', 'Reservas y pasajeros'], op: 'Modificación', env: 'Pruebas', dev: 'Edwin',
+    consult: ['Buses y plantillas de asientos'],
+    description: 'Permitir sustituir un bus averiado en una hoja de ruta vigente conservando las compras, los boletos y los montos ya registrados. El bus de reemplazo debe ser de la misma cooperativa, estar disponible ese día, tener capacidad igual o mayor y asientos compatibles del mismo tipo para cada asiento comprometido; si no los tiene, la sustitución se bloquea. Se amplía el contrato público de Reservas para consultar los asientos comprometidos (RESERVED o SOLD, incluidos los comprobantes en revisión) por asiento y tramo y para trasladarlos al bus nuevo. La flota solo se consulta.',
+    justification: 'Hoy la hoja vigente no permite reemplazar un bus averiado y las salidas próximas quedan sin unidad, con pasajeros que ya compraron. Cambiar el bus sin trasladar las reservas dejaría boletos apuntando a asientos que no existen o duplicados.',
+    result: 'El personal sustituye el bus averiado por uno compatible; cada pasajero conserva su compra, su boleto, su monto y un asiento equivalente en el bus nuevo, y la sustitución queda registrada.',
+    criteria: [
+      'Solo se ofrecen como reemplazo buses de la misma cooperativa, activos y disponibles en la fecha de la salida.',
+      'El bus de reemplazo debe tener capacidad igual o mayor que los asientos comprometidos de la salida.',
+      'Cada asiento comprometido (RESERVED o SOLD, incluidos los comprobantes en revisión) se asigna a un asiento compatible del mismo tipo en el bus nuevo, por asiento y tramo; si no existe correspondencia completa, la sustitución se bloquea y se informa el motivo.',
+      'Las compras, los boletos y los montos se conservan; ningún pasajero pierde su reserva ni se cobra de nuevo.',
+      'Al confirmar se vuelve a validar todo; si algo cambió, no se aplica nada: no quedan asientos duplicados ni cambios parciales.',
+      'La sustitución registra autor, motivo, bus anterior, bus nuevo y la correspondencia de asientos.',
+      'Buses y plantillas de asientos solo se consulta: la sustitución no modifica buses ni plantillas.'
+    ],
+    rules: 'Misma cooperativa; bus disponible; capacidad igual o mayor; asiento compatible del mismo tipo para cada asiento comprometido o bloqueo; sin cambios parciales.',
+    source: 'Caso adicional para la práctica · inspirado en 57:06 · ampliado el 01/12/2026',
+    conditions: [
+      { text: 'Desplegar y verificar solo en el entorno de pruebas, con datos de prueba aislados y respaldo previo; no es un simulacro ni se toca producción.', verification: 'Las evidencias de las pruebas en el entorno de pruebas quedan adjuntas al CRF, con el respaldo previo identificado.' },
+      { text: 'El contrato público de Reservas se amplía solo con lo especificado (consulta de asientos comprometidos y traslado al bus nuevo), sin cambiar las operaciones existentes.', verification: 'El revisor compara el diff con la spec y confirma que las operaciones existentes de Reservas no cambian.' },
+      { text: 'Buses y plantillas de asientos solo se consulta; no se modifican sus datos ni su código.', verification: 'El PR no modifica archivos del módulo de flota y los buses y plantillas quedan iguales tras la sustitución.' }
+    ]
   },
   {
     id: 'A-06', p: 'P1', itil: 'Emergencia', title: 'Restablecer el buscador de viajes que bloquea la venta en línea',

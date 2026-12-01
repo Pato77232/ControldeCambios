@@ -10,21 +10,27 @@
 //   node tools/evaluar-cambios.cjs                   # procesa todas
 //   node tools/evaluar-cambios.cjs --solo C-01,C-30
 //   node tools/evaluar-cambios.cjs --corregir-planes # reescribe rollout y backout de las ya aprobadas (rama base de Git Flow)
+//   node tools/evaluar-cambios.cjs --ampliar A-05     # reevalúa una ya aprobada o asignada, corrige la solicitud con los
+//                                                    # datos actuales, rehace la ficha, decide y la asigna de nuevo
 //
 // Criterio del CCC:
 // - Con decisiones pendientes del equipo: «Aprobado con condiciones»; la condición es resolverlas antes de implementar.
 // - Las que dependen de otra referencia: condicionadas a que esa referencia esté cerrada.
-// - A-05 y A-06 (emergencias hipotéticas): se pide información para verificar el incidente; no se aprueban sin él.
+// - A-06 (emergencia hipotética): se pide información para verificar el incidente; no se aprueba sin él.
+// - A-05 se amplió el 01/12/2026: cambio normal en el entorno de pruebas con Reservas en el alcance (--ampliar A-05).
 // - Responsable: el desarrollador del área (el propuesto en la solicitud, si lo hay). El CCC no se asigna
 //   cambios: el sistema solo asigna cuentas de desarrollador y separa a quien autoriza de quien implementa.
 // Al aprobar, si GitHub está configurado, el sistema crea la issue de cada solicitud y la asigna al responsable.
-const { CAMBIOS } = require('./cambios-revision.cjs');
+const { CAMBIOS, toRequest } = require('./cambios-revision.cjs');
 
 const args = process.argv.slice(2);
 const dryRun = args.includes('--prueba');
 const fixPlans = args.includes('--corregir-planes');
-const soloIdx = args.indexOf('--solo');
-const solo = soloIdx >= 0 ? new Set((args[soloIdx + 1] || '').toUpperCase().split(',').filter(Boolean)) : null;
+const soloIdx = args.indexOf('--solo'), widenIdx = args.indexOf('--ampliar');
+const widen = widenIdx >= 0;
+const ids = i => new Set((args[i + 1] || '').toUpperCase().split(',').filter(Boolean));
+const solo = widen ? ids(widenIdx) : soloIdx >= 0 ? ids(soloIdx) : null;
+if (widen && !solo.size) { console.error('Indica la referencia: --ampliar A-05'); process.exit(1); }
 const base = (process.env.APP_URL || 'http://127.0.0.1:3000').replace(/\/+$/, '');
 const email = process.env.CRF_EMAIL, password = process.env.CRF_PASSWORD;
 
@@ -35,7 +41,6 @@ const PRIORITY = { P1: 'Alta', P2: 'Media', P3: 'Baja' };
 const IMPACT = { P1: 'Alto', P2: 'Medio', P3: 'Bajo' };
 const DAYS = { P1: 14, P2: 28, P3: 42 };
 const HOLD = { // emergencias que solo se activan si el incidente existe
-  'A-05': 'Verificar el incidente antes de autorizar el hotfix: indicar el bus averiado, la hoja de ruta vigente afectada y los viajes con boletos vendidos.',
   'A-06': 'Verificar el incidente antes de autorizar el hotfix: adjuntar el error del buscador en producción, desde cuándo ocurre y cuántas ventas en línea bloquea.'
 };
 const RISKS = {
@@ -93,7 +98,7 @@ function evaluation(c) {
     risks: [...c.modules.map(m => RISKS[m]).filter(Boolean), ...(c.rules ? ['Afecta reglas de negocio: validarlas con el equipo antes de fusionar.'] : [])],
     functionalImpact: c.result || c.description.slice(0, 500),
     resources: `Desarrollador responsable del área; entorno de ${c.env || 'Desarrollo'}; repositorio ProyectoBusesUTA.`,
-    considerations: c.pending ? `Pendiente del equipo: ${c.pending}` : '',
+    considerations: [c.pending ? `Pendiente del equipo: ${c.pending}` : '', c.consult?.length ? `Solo se consulta, sin modificar: ${c.consult.join(', ')}.` : ''].filter(Boolean).join('\n'),
     deadline: addDays(c.itil === 'Emergencia' ? 3 : DAYS[c.p]),
     ...(c.itil === 'Emergencia' ? { releaseVersion: HOTFIX[c.id] } : {}),
     ...plan(c)
@@ -101,12 +106,13 @@ function evaluation(c) {
 }
 
 // Versión del hotfix (tag) de cada emergencia, sobre la v0.2.1 actual de BusesUTA.
-const HOTFIX = { 'A-06': 'v0.2.2', 'A-05': 'v0.2.3' };
+const HOTFIX = { 'A-06': 'v0.2.2' };
 // Una emergencia en espera se aprueba cuando su solicitante ya respondió la petición de información.
 const answered = r => Boolean(r?.infoRequests?.length && r.infoRequests.at(-1).response);
 function decision(c, r) {
   if (HOLD[c.id] && !answered(r)) return { decision: 'Más información', justification: HOLD[c.id] };
   if (HOLD[c.id]) return { decision: 'Aprobado con condiciones', feasibility: 'Viable con condiciones', justification: 'Simulacro del procedimiento de hotfix con escenario y verificación documentados por el solicitante.', conditions: [{ text: 'Ejecutarlo como simulacro en el entorno de pruebas; no se toca producción.', verification: 'Las evidencias de antes y después del hotfix quedan adjuntas al CRF.' }, { text: `Publicar el hotfix con el tag ${HOTFIX[c.id]}.`, verification: `El tag ${HOTFIX[c.id]} existe en GitHub y apunta al commit de fusión del PR.` }] };
+  if (c.conditions) return { decision: 'Aprobado con condiciones', feasibility: 'Viable con condiciones', justification: 'Aprobado sujeto a las condiciones indicadas.', conditions: c.conditions };
   const deps = dependsOn(c);
   const conditions = deps.length
     ? [{ text: `Implementar después de cerrar ${deps.join(' y ')}.`, verification: `El CCC confirma que ${deps.join(' y ')} está cerrada con resultado exitoso antes de iniciar.` }]
@@ -117,6 +123,7 @@ function decision(c, r) {
     : { decision: 'Aprobado', feasibility: 'Viable', justification: 'Cambio viable y alineado con la revisión del proyecto.' };
 }
 const responsible = c => c.dev || c.by;
+const currentAuthOk = r => ['Aprobada', 'Aprobada con condiciones', 'Asignada'].includes(r.status) && (r.decisions || []).some(d => d.kind === 'Autorización' && !d.superseded && d.decision.startsWith('Aprobado'));
 const PLAN_STATES = ['Aprobada', 'Aprobada con condiciones', 'Asignada', 'En implementación', 'Correcciones requeridas', 'En pruebas', 'En revisión'];
 
 async function main() {
@@ -141,7 +148,8 @@ async function main() {
 
   // Si la solicitud cambió desde que se leyó la lista (revisión distinta), se recarga y se reintenta una vez.
   const post = async (r, action, data, retry = true) => {
-    const res = await fetch(`${base}/api/requests/${r.id}/${action}`, { method: 'POST', headers, body: JSON.stringify({ ...data, revision: r.revision }) });
+    // La corrección del CCC es PATCH sobre la solicitud; el resto de acciones, POST a su ruta.
+    const res = await fetch(`${base}/api/requests/${r.id}${action === 'edit' ? '' : `/${action}`}`, { method: action === 'edit' ? 'PATCH' : 'POST', headers, body: JSON.stringify({ ...data, revision: r.revision }) });
     const body = await res.json().catch(() => ({}));
     if (res.status === 409 && retry && /cambió/.test(body.error || '')) {
       const fresh = (await (await fetch(`${base}/api/requests/${r.id}`, { headers })).json()).request;
@@ -159,6 +167,7 @@ async function main() {
     if (fixPlans) {
       if (!PLAN_STATES.includes(r.status)) { console.log(`= ${c.id} ${r.id}: ${r.status} (no aplica)`); continue; }
       const p = plan(c), e = r.evaluation || {};
+      if (e.itilType && e.itilType !== c.itil) { console.log(`= ${c.id} ${r.id}: aprobada como ${e.itilType}; usa --ampliar ${c.id}`); continue; }
       if (e.rolloutPlan === p.rolloutPlan && e.backoutPlan === p.backoutPlan) { console.log(`= ${c.id} ${r.id}: el plan ya está correcto`); tally['Sin cambios'] = (tally['Sin cambios'] || 0) + 1; continue; }
       try {
         await post(r, 'plan-correction', { ...p, correctionReason: REVERT_DRILLS.has(c.id) ? 'Simulacro de hotfix: se reproduce y se verifica en el entorno de pruebas desde la rama con el defecto inducido, y el hotfix se integra en main con su PR y su tag.' : `Rama base según Git Flow: el PR de ${c.itil === 'Emergencia' ? 'un hotfix va a main' : 'una rama feature va a develop, no a main'}.` });
@@ -168,6 +177,17 @@ async function main() {
     }
     const d = decision(c, r), steps = [];
     try {
+      // Ya ampliada (aprobada con el tipo y el entorno nuevos): no se vuelve a reevaluar.
+      const widened = r.evaluation?.itilType === c.itil && r.environment === (c.env || 'Desarrollo') && currentAuthOk(r);
+      if (widen && !widened) {
+        // La autorización vigente se sustituye (se conserva en el historial) y la solicitud vuelve al análisis.
+        if (['Aprobada', 'Aprobada con condiciones', 'Asignada'].includes(r.status)) { r = await post(r, 'reevaluate', { reason: `Se amplía ${c.id}: cambio ${c.itil.toLowerCase()} en el entorno de ${c.env || 'Desarrollo'} con ${c.modules.join(' y ')} en el alcance${c.consult?.length ? ` y ${c.consult.join(', ')} solo consultado` : ''}. Deja de ser un simulacro de emergencia.` }); steps.push(r.status); }
+        else if (!['En análisis', 'En planificación'].includes(r.status)) throw new Error(`solo se amplía una solicitud aprobada o asignada, antes de iniciar la implementación`);
+        const body = toRequest(c);
+        for (const k of ['currentBehavior', 'featureMissing', 'desiredDate', 'currentVersion', 'targetVersion', 'components']) if (r[k] !== undefined && r[k] !== null) body[k] = r[k];
+        try { r = await post(r, 'edit', { ...body, correctionReason: `Ampliación de ${c.id}: alcance, entorno, criterios de aceptación y spec actualizados.` }); }
+        catch (error) { if (!/No hay cambios/.test(error.message)) throw error; } // ya corregida en una ejecución anterior
+      }
       for (let guard = 0; guard < 8; guard++) {
         if (r.status === 'Registrada') r = await post(r, 'receive', {});
         else if (r.status === 'En validación') r = await post(r, 'validate', { note: 'Solicitud completa: descripción, justificación, criterios de aceptación y spec técnica.' });
@@ -177,7 +197,7 @@ async function main() {
         else if (['Aprobada', 'Aprobada con condiciones'].includes(r.status)) {
           const id = devId(responsible(c));
           if (!id) throw new Error(`no hay una cuenta de desarrollador activa para ${responsible(c)}`);
-          r = await post(r, 'assign', { developerId: id, priority: PRIORITY[c.p], notes: `Responsable del área. Leer la spec técnica del CRF${d.conditions?.length ? ' y cumplir las condiciones de aprobación' : ''} antes de iniciar.` });
+          r = await post(r, 'assign', { developerId: id, priority: PRIORITY[c.p], ...(widen ? { reason: `Reasignada tras la ampliación de ${c.id}.` } : {}), notes: `Responsable del área. Leer la spec técnica del CRF${d.conditions?.length ? ' y cumplir las condiciones de aprobación' : ''} antes de iniciar.` });
         } else break;
         steps.push(r.status);
       }
