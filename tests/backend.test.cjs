@@ -354,6 +354,21 @@ test('ejecución: asignación, implementación, desviación, pruebas fallidas, r
     await t.edwin.ok(id, 'send-to-tests');
     const t2 = await t.pablo.ok(id, 'test', { name: 'Cancelar', expected: 'Cancelado', obtained: 'Cancelado', status: 'Superada' });
     assert.equal(t2.tests.length, 2); assert.equal(t2.tests[0].status, 'Fallida');
+    // Actualizar el estado de una prueba registrada como «Pendiente» y eliminar una registrada por error.
+    await t.pablo.ok(id, 'test', { name: 'Liberar asiento', expected: 'Liberado', status: 'Pendiente' });
+    assert.equal((await t.pablo.act(id, 'finish-tests', { outcome: 'Todas superadas' })).status, 409, 'hay una prueba pendiente');
+    const upd = await t.pablo.ok(id, 'test', { replaces: 'PRB-3', name: 'Otro nombre', expected: 'Liberado', obtained: 'Liberado', status: 'Superada' });
+    const [p3, p4] = upd.tests.slice(-2);
+    assert.equal(p4.id, 'PRB-4'); assert.equal(p4.name, 'Liberar asiento', 'conserva el nombre'); assert.equal(p4.replaces, 'PRB-3'); assert.equal(p3.supersededBy, 'PRB-4');
+    assert.equal((await t.pablo.act(id, 'test', { replaces: 'PRB-3', expected: 'x', obtained: 'x', status: 'Superada' })).status, 409, 'ya fue actualizada');
+    assert.equal((await t.edwin.act(id, 'test-delete', { testId: 'PRB-4' })).status, 403, 'solo quien la registró o el CCC');
+    assert.equal((await t.pablo.act(id, 'test-delete', { testId: 'PRB-3' })).status, 409, 'reemplazada');
+    const undone = await t.pablo.ok(id, 'test-delete', { testId: 'PRB-4' });
+    assert.equal(undone.tests.length, 3); assert.equal(undone.tests.at(-1).supersededBy, undefined, 'la anterior vuelve a estar vigente');
+    assert.ok(undone.history.some(h => h.action === 'Eliminación de prueba' && h.note.includes('PRB-4')));
+    await t.david.ok(id, 'test-delete', { testId: 'PRB-3' });
+    const fresh = await t.pablo.ok(id, 'test', { name: 'Liberar asiento', expected: 'Liberado', obtained: 'Liberado', status: 'Superada' });
+    assert.equal(fresh.tests.at(-1).id, 'PRB-5', 'no reutiliza códigos eliminados');
     await t.pablo.ok(id, 'finish-tests', { outcome: 'Todas superadas' });
     const crit = (await t.pablo.call(`/api/requests/${id}`)).data.reviewCriteria;
     // RN-19: no hay conformidad con condiciones sin verificar o criterios incumplidos.

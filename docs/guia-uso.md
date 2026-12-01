@@ -127,6 +127,8 @@ Los pasos en el expediente son:
    - el resultado esperado y el obtenido;
    - el estado: Superada, Fallida o Bloqueada;
    - la evidencia.
+
+   Si la registraste como «Pendiente» o «En ejecución», pulsa **Actualizar** en la tabla de ejecuciones cuando termines: el formulario se carga con la prueba y solo cambias el estado y el resultado obtenido. La ejecución anterior queda como «reemplazada». Si registraste una prueba por error, pulsa **Eliminar**: puede hacerlo quien la registró o David, mientras la solicitud está en pruebas, y la auditoría la conserva.
 2. **Resultado de las pruebas:**
    - **Todas superadas:** pasa a «En revisión».
    - **Existen fallos:** describe la incidencia. Vuelve al implementador como «Correcciones requeridas».

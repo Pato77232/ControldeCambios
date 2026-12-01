@@ -559,9 +559,38 @@ function testAction(db, r, user, data) {
   if (!isDev(user) && !isCCC(user)) fail(403, 'Las pruebas las registran los desarrolladores o el CCC.');
   requireState(r, ['En pruebas']);
   const status = pick(data.status, C.TEST_STATES, 'un estado de prueba', { field: 'status' });
-  const t = { id: `PRB-${r.tests.length + 1}`, round: currentRound(r).n, name: str(data, 'name', { required: true, max: 200, label: 'Nombre de la prueba' }), description: str(data, 'description', { max: 2000 }), criterion: str(data, 'criterion', { max: 2000 }), expected: str(data, 'expected', { required: true, max: 2000, label: 'Resultado esperado' }), obtained: str(data, 'obtained', { required: ['Superada', 'Fallida', 'Bloqueada'].includes(status), max: 2000, label: 'Resultado obtenido' }), status, date: now(), responsible: user.name, responsibleId: user.id, independent: currentAssignment(r)?.developerId !== user.id, evidence: str(data, 'evidence', { max: 1000 }), observations: str(data, 'observations', { max: 2000 }) };
+  // Actualizar el resultado de una prueba (p. ej. de «Pendiente» o «En ejecución» a «Superada») registra una nueva
+  // ejecución que reemplaza a la anterior; la anterior se conserva en el historial.
+  const round = currentRound(r).n;
+  let previous = null;
+  if (data.replaces) {
+    previous = r.tests.find(t => t.id === data.replaces);
+    if (!previous || previous.round !== round) fail(404, 'La prueba a actualizar no existe en la ronda en curso.');
+    if (previous.supersededBy) fail(409, `La prueba ${previous.id} ya fue actualizada por ${previous.supersededBy}; actualiza la más reciente.`);
+  }
+  const t = { id: nextFreeId(r.tests, 'PRB', r.deletedTests), round, name: previous ? previous.name : str(data, 'name', { required: true, max: 200, label: 'Nombre de la prueba' }), description: str(data, 'description', { max: 2000 }), criterion: str(data, 'criterion', { max: 2000 }), expected: str(data, 'expected', { required: true, max: 2000, label: 'Resultado esperado' }), obtained: str(data, 'obtained', { required: ['Superada', 'Fallida', 'Bloqueada'].includes(status), max: 2000, label: 'Resultado obtenido' }), status, date: now(), responsible: user.name, responsibleId: user.id, independent: currentAssignment(r)?.developerId !== user.id, evidence: str(data, 'evidence', { max: 1000 }), observations: str(data, 'observations', { max: 2000 }) };
+  if (previous) { t.replaces = previous.id; previous.supersededBy = t.id; }
+  // Una ejecución nueva con el mismo nombre también reemplaza a la vigente de esa prueba.
+  else for (const x of r.tests) if (x.round === round && !x.supersededBy && x.name.toLowerCase() === t.name.toLowerCase()) { x.supersededBy = t.id; t.replaces = x.id; }
   r.tests.push(t);
-  log(db, r, user, 'Resultado de prueba', `${t.id} ${t.name}: ${t.status}${t.independent ? '' : ' (registrada por el implementador)'}.`);
+  log(db, r, user, previous ? 'Actualización de prueba' : 'Resultado de prueba', `${t.id} ${t.name}: ${previous ? `${previous.status} → ` : ''}${t.status}${t.replaces ? ` (reemplaza a ${t.replaces})` : ''}${t.independent ? '' : ' (registrada por el implementador)'}.`);
+}
+// Eliminar una ejecución registrada por error: solo la vigente de la ronda en curso, mientras la solicitud está en
+// pruebas, y solo quien la registró o el CCC. Si reemplazaba a otra, la anterior vuelve a ser la vigente.
+function deleteTest(db, r, user, data) {
+  if (!isDev(user) && !isCCC(user)) fail(403, 'Las pruebas las registran los desarrolladores o el CCC.');
+  requireState(r, ['En pruebas']);
+  const id = str(data, 'testId', { required: true, max: 20, label: 'Prueba' });
+  const index = r.tests.findIndex(t => t.id === id && t.round === currentRound(r).n);
+  if (index < 0) fail(404, 'La prueba no existe en la ronda en curso.');
+  const t = r.tests[index];
+  if (t.supersededBy) fail(409, `La prueba ${t.id} fue reemplazada por ${t.supersededBy}; elimina la más reciente.`);
+  if (t.responsibleId !== user.id && !isCCC(user)) fail(403, 'Solo quien registró la prueba o el CCC puede eliminarla.');
+  r.tests.splice(index, 1);
+  r.deletedTests = Math.max(r.deletedTests || 0, idNumber(id));
+  const restored = t.replaces && r.tests.find(x => x.id === t.replaces);
+  if (restored) delete restored.supersededBy;
+  log(db, r, user, 'Eliminación de prueba', `${t.id} ${t.name}: ${t.status}; esperado «${t.expected}», obtenido «${t.obtained || '—'}»${restored ? `. Vuelve a estar vigente ${restored.id} (${restored.status})` : ''}.`);
 }
 // Último resultado de cada prueba (por nombre) dentro de la ronda: las ejecuciones anteriores se conservan.
 function latestTests(r, round) {
@@ -782,6 +811,7 @@ function mutate(db, id, action, user, data) {
     case 'scope': scopeAction(db, r, user, data); break;
     case 'send-to-tests': sendToTests(db, r, user, data); break;
     case 'test': testAction(db, r, user, data); break;
+    case 'test-delete': deleteTest(db, r, user, data); break;
     case 'finish-tests': finishTests(db, r, user, data); break;
     case 'backout': backoutAction(db, r, user, data); break;
     case 'review': reviewAction(db, r, user, data); break;
