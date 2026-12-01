@@ -54,7 +54,7 @@ const callout = (kind, html) => `<div class="callout callout-${kind}" role="${ki
 // para que sus botones se vean sin desplazar la tabla.
 const WRAP_COLUMNS = new Set(['Descripción', 'Evidencia / observaciones', 'Observaciones', 'Incidencia / observaciones', 'Motivo', 'Acciones', 'Mensaje', 'Justificación', 'Detalle', 'Esperado', 'Obtenido', 'Evidencia', 'Anterior', 'Nuevo']);
 // Listas cortas (módulos) y nombres de personas también se ajustan, con un ancho menor, para no empujar el estado y las acciones.
-const LIST_COLUMNS = new Set(['Módulo', 'Módulos', 'Módulos afectados', 'Solicitante', 'Desarrollador']);
+const LIST_COLUMNS = new Set(['Módulo', 'Módulos', 'Módulos afectados', 'Solicitante', 'Desarrollador', 'Prueba', 'Responsable']);
 const table = (headers, rows, empty = 'Sin registros.') => {
   if (!rows.length) return `<p class="hint">${esc(empty)}</p>`;
   const cls = headers.map(h => (h === '' ? ' class="cell-actions"' : WRAP_COLUMNS.has(h) ? ' class="cell-text"' : LIST_COLUMNS.has(h) ? ' class="cell-list"' : ''));
@@ -614,8 +614,9 @@ function implementationSection(r) {
 }
 function testsSection(r) {
   const e = r.evaluation || {};
+  const round = r.implementation?.rounds?.length || 0, canUpdate = (isDeveloper() || isCommittee()) && r.status === 'En pruebas';
   return `<h3>Criterios de aceptación a verificar</h3>${listHtml(current.reviewCriteria)}
-    <h3>Ejecuciones registradas</h3>${table(['ID', 'Ronda', 'Prueba', 'Esperado', 'Obtenido', 'Estado', 'Responsable', 'Evidencia'], (r.tests || []).map(t => [esc(t.id), esc(t.round), `${esc(t.name)}${t.criterion ? `<small class="hint">${esc(t.criterion)}</small>` : ''}`, esc(t.expected), esc(t.obtained), badge(t.status), `${esc(t.responsible)}${t.independent ? '' : ' <small class="hint">(implementador)</small>'}<small class="hint">${dateLabel(t.date, true)}</small>`, esc([t.evidence, t.observations].filter(Boolean).join(' · '))]), 'Sin pruebas registradas.')}
+    <h3>Ejecuciones registradas</h3>${table(['ID', 'Ronda', 'Prueba', 'Esperado', 'Obtenido', 'Estado', 'Responsable', 'Evidencia', ...(canUpdate ? [''] : [])], (r.tests || []).map(t => [`${esc(t.id)}${t.supersededBy ? `<small class="hint">reemplazada<br>por ${esc(t.supersededBy)}</small>` : ''}`, esc(t.round), `${esc(t.name)}${t.criterion ? `<small class="hint">${esc(t.criterion)}</small>` : ''}`, esc(t.expected), esc(t.obtained), t.supersededBy ? `<span class="superseded">${badge(t.status)}</span>` : badge(t.status), `${esc(t.responsible)}${t.independent ? '' : ' <small class="hint">(implementador)</small>'}<small class="hint">${dateLabel(t.date, true)}</small>`, esc([t.evidence, t.observations].filter(Boolean).join(' · ')), ...(canUpdate ? [!t.supersededBy && t.round === round ? `<div class="row-actions"><button class="btn" type="button" data-update-test="${esc(t.id)}" aria-label="Actualizar el resultado de ${esc(t.id)}">${icon('edit')} Actualizar</button>${t.responsibleId === currentUser.id || isCommittee() ? `<button class="btn" type="button" data-delete-test="${esc(t.id)}" aria-label="Eliminar ${esc(t.id)}">${icon('close')} Eliminar</button>` : ''}</div>` : ''] : [])]), 'Sin pruebas registradas.')}
     <h3>Resultados por ronda</h3>${table(['Ronda', 'Resultado', 'Incidencia / observaciones', 'Registró'], (r.testRounds || []).map(t => [esc(t.round), esc(t.outcome), esc([t.incident, t.note].filter(Boolean).join(' · ')), `${esc(t.by)} · ${dateLabel(t.at, true)}`]), 'Sin resultados de pruebas.')}`;
 }
 function reviewSection(r) {
@@ -657,7 +658,7 @@ function stageActions(r, { ccc, iAmAssignee, owner }) {
   if (iAmAssignee && ['Asignada', 'En implementación', 'Correcciones requeridas'].includes(r.status)) forms.push(`<div class="action-form"><h3>Seguimiento del cambio</h3><p>Inicia la implementación, registra la rama de trabajo, documenta el desarrollo, crea el pull request y envía a pruebas, paso a paso.</p><a class="btn primary" href="#trabajo/${esc(r.id)}">${icon('git')} Abrir seguimiento paso a paso</a></div>`);
   if ((isDeveloper() || ccc) && r.status === 'En pruebas') {
     const criteria = [...new Set([...(r.acceptanceCriteria || []), ...(r.evaluation?.testCriteria || [])])];
-    forms.push(box('Registrar ejecución de prueba', 'act-test', (assignee?.developerId === currentUser.id ? callout('info', 'Eres el implementador: se recomienda que otro desarrollador ejecute las pruebas.') : '') + fld('name', 'Nombre de la prueba', { required: true, prefix: 'te' }) + fld('criterion', 'Criterio que verifica', { options: criteria, prefix: 'te' }) + fld('description', 'Descripción', { prefix: 'te' }) + fld('expected', 'Resultado esperado', { required: true, prefix: 'te' }) + fld('obtained', 'Resultado obtenido', { prefix: 'te' }) + fld('status', 'Estado', { options: CAT.TEST_STATES, required: true, prefix: 'te' }) + fld('evidence', 'Evidencia', { prefix: 'te' }) + fld('observations', 'Observaciones', { prefix: 'te' }), 'Registrar prueba', 'Cada ejecución se conserva; para repetir una prueba registra una nueva ejecución con el mismo nombre.'));
+    forms.push(box('Registrar ejecución de prueba', 'act-test', (assignee?.developerId === currentUser.id ? callout('info', 'Eres el implementador: se recomienda que otro desarrollador ejecute las pruebas.') : '') + `<input type="hidden" name="replaces" id="te-replaces" value=""><div class="full" id="te-updating" hidden></div>` + fld('name', 'Nombre de la prueba', { required: true, prefix: 'te' }) + fld('criterion', 'Criterio que verifica', { options: criteria, prefix: 'te' }) + fld('description', 'Descripción', { prefix: 'te' }) + fld('expected', 'Resultado esperado', { required: true, prefix: 'te' }) + fld('obtained', 'Resultado obtenido', { prefix: 'te' }) + fld('status', 'Estado', { options: CAT.TEST_STATES, required: true, prefix: 'te' }) + fld('evidence', 'Evidencia', { prefix: 'te' }) + fld('observations', 'Observaciones', { prefix: 'te' }), 'Registrar prueba', 'Para cambiar el estado de una prueba ya registrada (por ejemplo, de «Pendiente» a «Superada»), pulsa «Actualizar» en la tabla de ejecuciones; la anterior se conserva como reemplazada. «Eliminar» quita una prueba registrada por error.'));
     forms.push(box('Resultado de las pruebas', 'act-finish', radios('outcome', 'Resultado', CAT.TEST_OUTCOMES, '', { prefix: 'fi' }) + fld('incident', 'Incidencia detectada (si hay fallos)', { area: true, rows: 2, prefix: 'fi' }) + fld('next', 'Con fallos, enviar a', { options: [['Correcciones', 'Correcciones (volver a implementación)'], ['Revisión', 'Revisión (evaluar como fallido o tras un backout)']], value: 'Correcciones', prefix: 'fi' }) + fld('note', 'Observaciones', { area: true, rows: 2, prefix: 'fi' }), 'Registrar resultado'));
   }
   if (iAmAssignee && ['En implementación', 'En pruebas', 'Correcciones requeridas', 'En revisión'].includes(r.status)) forms.push(`<details class="action-form"><summary><strong>Documentar backout ejecutado</strong></summary>${box('', 'act-backout', fld('trigger', 'Motivo de activación', { area: true, rows: 2, required: true, prefix: 'bo' }) + fld('actions', 'Acciones realizadas', { area: true, rows: 2, required: true, prefix: 'bo' }) + fld('recovered', 'Configuración o versión recuperada', { required: true, prefix: 'bo' }) + fld('result', 'Resultado de la reversión', { options: CAT.BACKOUT_RESULTS, required: true, prefix: 'bo' }) + fld('systemState', 'Estado posterior del sistema', { area: true, rows: 2, required: true, prefix: 'bo' }) + fld('evidence', 'Evidencias', { prefix: 'bo' }), 'Registrar backout', 'Solo documenta la reversión realizada fuera del sistema; no restaura código ni datos.')}</details>`);
@@ -694,6 +695,27 @@ function bindDetail(r) {
   document.querySelectorAll('[data-git-refresh]').forEach(b => b.onclick = async () => { b.disabled = true; const result = await saveAction(`/requests/${r.id}/git-refresh`, { refId: b.dataset.gitRefresh, revision: r.revision }); b.disabled = false; if (result) { toast('Referencia consultada en GitHub.'); await detail(r.id); } });
   simple('#act-deviation', 'deviation', { success: 'Desviación registrada; espera decisión del CCC.' });
   simple('#act-test', 'test', { success: 'Prueba registrada.' });
+  // «Actualizar» carga la prueba en el formulario; al guardar se registra una ejecución que reemplaza a la anterior.
+  document.querySelectorAll('[data-update-test]').forEach(b => b.onclick = () => {
+    const t = r.tests.find(x => x.id === b.dataset.updateTest), form = document.querySelector('#act-test');
+    if (!t || !form) return;
+    for (const k of ['name', 'criterion', 'description', 'expected', 'obtained', 'status', 'evidence', 'observations']) { const el = form.querySelector(`#te-${k}`); if (el) el.value = t[k] || ''; }
+    form.querySelector('#te-replaces').value = t.id;
+    form.querySelector('#te-name').readOnly = true;
+    const note = form.querySelector('#te-updating'), submit = form.querySelector('button[type="submit"]');
+    note.hidden = false;
+    note.innerHTML = callout('info', `Actualizando <strong>${esc(t.id)} · ${esc(t.name)}</strong> (estado actual: ${esc(t.status)}). Cambia el estado y el resultado obtenido. <button class="btn" type="button" id="te-cancel">Cancelar</button>`);
+    note.querySelector('#te-cancel').onclick = () => { form.reset(); form.querySelector('#te-replaces').value = ''; form.querySelector('#te-name').readOnly = false; note.hidden = true; submit.textContent = 'Registrar prueba'; };
+    submit.textContent = `Guardar actualización de ${t.id}`;
+    form.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    form.querySelector('#te-status').focus({ preventScroll: true });
+  });
+  document.querySelectorAll('[data-delete-test]').forEach(b => b.onclick = async () => {
+    const id = b.dataset.deleteTest;
+    if (!ask(`¿Eliminar la prueba ${id}? Queda registrada en la auditoría.`)) return;
+    const result = await saveAction(`/requests/${r.id}/test-delete`, { testId: id, revision: r.revision });
+    if (result) { toast(`Prueba ${id} eliminada.`); await detail(r.id); }
+  });
   simple('#act-finish', 'finish-tests', { success: 'Resultado de pruebas registrado.', errors: d => d.outcome === 'Existen fallos' && !d.incident ? { 'fi-incident': 'Describe la incidencia.' } : {} });
   simple('#act-backout', 'backout', { confirm: '¿Registrar la ejecución del backout?', success: 'Backout documentado.' });
   simple('#act-review', 'review', { success: 'Revisión registrada.' }, form => {
