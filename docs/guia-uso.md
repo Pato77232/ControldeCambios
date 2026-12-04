@@ -134,6 +134,31 @@ Los pasos en el expediente son:
    - **Existen fallos:** describe la incidencia. Vuelve al implementador como «Correcciones requeridas».
    - **Pruebas incompletas:** explica el motivo.
 
+### Subir actividades y pruebas en bloque
+
+Para varias solicitudes a la vez, `tools/subir-avance.cjs` sube desde un archivo `avance.json` lo mismo que harías en el expediente. Ese archivo queda fuera de Git. Con tu cuenta en la terminal:
+
+```powershell
+$env:APP_URL = 'https://tu-app.up.railway.app'; $env:CRF_EMAIL = 'tu-correo@uta.edu.ec'; $env:CRF_PASSWORD = '...'
+node tools/subir-avance.cjs --plantilla A-05,CRF-000050   # una prueba por criterio de aceptación
+node tools/subir-avance.cjs --prueba                      # muestra lo que subiría
+node tools/subir-avance.cjs                               # sube
+```
+
+En cada solicitud del archivo completa:
+
+- las **actividades**;
+- los **módulos** modificados;
+- `enviarAPruebas` (true o false);
+- las **pruebas**: resultado obtenido, estado y evidencia;
+- el **resultado** de la ronda.
+
+El script sube solo lo que el estado y tu cuenta permiten. Las actividades, los módulos y el envío a pruebas requieren que seas el implementador y que la solicitud esté «En implementación». Las pruebas y el resultado, que esté «En pruebas».
+
+Si la solicitud volvió a «Correcciones requeridas», agrega `"iniciarCorrecciones": true` y las actividades nuevas de la corrección. El script abre la ronda de correcciones, no repite las actividades ya enviadas y vuelve a registrar las pruebas en la ronda nueva.
+
+Puedes repetirlo sin duplicar nada: si cambias el estado de una prueba, se registra como actualización. El PR, la rama y la revisión siguen haciéndose en el expediente.
+
 ### Revisión postimplementación (quien probó)
 
 Marca cada criterio de aceptación y cada condición del CCC como cumplido o no, con su evidencia. Indica si se cumplió el rollout y da tu recomendación.

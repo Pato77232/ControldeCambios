@@ -985,6 +985,33 @@ async function auditView() {
   catch (e) { document.querySelector('#audit-results').innerHTML = `<p class="error">${esc(e.message)}</p>`; }
 }
 const bars = (title, items) => `<section class="card chart-card"><h3>${esc(title)}</h3>${items.length ? `<ul class="bars">${items.map(i => { const max = Math.max(...items.map(x => x.value)); return `<li><span class="bar-label">${esc(i.label)}</span><span class="bar-track"><span class="bar-fill" style="width:${Math.max(4, i.value / max * 100)}%"></span></span><span class="bar-value">${i.value}</span></li>`; }).join('')}</ul>` : '<p class="hint">Sin datos.</p>'}</section>`;
+// Gráficos de dona: cada categoría conserva su color aunque cambien los filtros (el color sigue a la
+// categoría, no a su posición). Los estados se agrupan en fases para no pasar de 7 porciones.
+const GRAY = '#9aa5b4';
+const PHASES = [
+  ['Recepción y análisis', '#2a78d6', ['Registrada', 'En validación', 'Pendiente de información', 'En análisis', 'En planificación']],
+  ['En aprobación', '#eb6834', ['Pendiente de aprobación']],
+  ['Aprobadas por iniciar', '#1baf7a', ['Aprobada', 'Aprobada con condiciones', 'Asignada']],
+  ['En implementación', '#eda100', ['En implementación', 'Correcciones requeridas']],
+  ['Pruebas y revisión', '#e87ba4', ['En pruebas', 'En revisión']],
+  ['Cerradas', '#6250d6', ['Cerrada']],
+  ['Rechazadas', '#e34948', ['Rechazada']]
+];
+const DONUTS = {
+  status: PHASES.map(([label, color, states]) => ({ label, color, of: states })),
+  itilType: [{ label: 'Estándar', color: TYPE_COLOR['Estándar'] }, { label: 'Normal', color: TYPE_COLOR.Normal }, { label: 'Emergencia', color: TYPE_COLOR.Emergencia }, { label: 'Sin clasificar', color: GRAY }],
+  // La prioridad es ordinal: un solo tono, de claro a oscuro.
+  priority: [{ label: 'Baja', color: '#86b6ef' }, { label: 'Media', color: '#3987e5' }, { label: 'Alta', color: '#1c5cab' }, { label: 'Crítica', color: '#0d366b' }, { label: 'Sin definir', color: GRAY }],
+  result: [{ label: 'Exitoso', color: '#0ca30c' }, { label: 'Fallido', color: '#d03b3b' }, { label: 'Incompleto', color: '#fab219' }, { label: 'Cerrada por rechazo', color: '#6250d6' }, { label: 'Sin cierre', color: '#c5cad3' }]
+};
+function pieChart(title, items, slots) {
+  const count = new Map(items.map(i => [i.label, i.value]));
+  const slices = slots.map(s => ({ label: s.label, color: s.color, value: (s.of || [s.label]).reduce((sum, l) => sum + (count.get(l) || 0), 0) })).filter(s => s.value > 0);
+  const known = new Set(slots.flatMap(s => s.of || [s.label]));
+  const other = items.filter(i => !known.has(i.label)).reduce((sum, i) => sum + i.value, 0);
+  if (other) slices.push({ label: 'Otros', color: GRAY, value: other });
+  return donut(title, slices);
+}
 async function reports() {
   const params = new URLSearchParams(location.hash.split('?')[1] || '');
   main.innerHTML = heading('Reportes de estado', 'Indicadores calculados con los datos almacenados.') + '<p class="hint">Cargando…</p>';
@@ -996,7 +1023,8 @@ async function reports() {
     `<section class="card"><form id="report-filter" class="toolbar wrap">${fld('from', 'Desde', { type: 'date', value: f.from, prefix: 'rp' })}${fld('to', 'Hasta', { type: 'date', value: f.to, prefix: 'rp' })}${fld('status', 'Estado', { options: CAT.STATES, value: f.status, prefix: 'rp' })}${fld('itilType', 'Tipo ITIL', { options: [...Object.keys(CAT.ITIL), 'Sin clasificar'], value: f.itilType, prefix: 'rp' })}${fld('priority', 'Prioridad', { options: [...CAT.LEVELS, 'Sin definir'], value: f.priority, prefix: 'rp' })}${fld('module', 'Módulo', { options: CAT.MODULES, value: f.module, prefix: 'rp' })}${fld('developer', 'Desarrollador', { options: TEAM.filter(u => u.role === 'experto').map(u => [u.id, u.name]), value: f.developer, prefix: 'rp' })}${fld('requester', 'Solicitante', { value: f.requester, prefix: 'rp' })}${fld('result', 'Resultado', { options: [...CAT.CLOSURE_RESULTS, 'Cerrada por rechazo', 'Sin cierre'], value: f.result, prefix: 'rp' })}<div class="form-actions full"><button class="btn primary" type="submit">Aplicar filtros</button><a class="btn" href="#reportes">Limpiar</a></div></form></section>` +
     statTiles([['Total', c.total, `${c.open} abiertas`, 'book'], ['Pendientes de análisis', c.pendingAnalysis, `${c.pendingInfo} esperan información`, 'search'], ['Pendientes de aprobación', c.pendingApproval, '', 'shield'], ['Aprobadas sin asignar', c.approved, '', 'check'], ['Rechazadas', c.rejected, '', 'close'], ['En implementación', c.implementing, '', 'git'], ['En pruebas', c.testing, `${c.reviewing} en revisión`, 'list'], ['Cerradas', c.closed, `${c.success} exitosas · ${c.failed} fallidas · ${c.incomplete} incompletas`, 'flag']]) +
     statTiles([['Solicitud → decisión', days(m.avgDecisionDays), `Promedio de ${m.decided} decididas`, 'clock'], ['Implementación', days(m.avgImplementationDays), 'Inicio → envío a pruebas', 'clock'], ['Solicitud → cierre', days(m.avgClosureDays), 'Promedio', 'clock'], ['Aprobadas', pct(m.approvedPct), 'Sobre las decididas', 'check'], ['Rechazadas', pct(m.rejectedPct), 'Sobre las decididas', 'close'], ['Cambios exitosos', pct(m.successPct), `Sobre ${m.closedWithImplementation} cierres con implementación`, 'flag']]) +
-    `<div class="chart-grid">${bars('Por tipo ITIL', rep.groups.itilType)}${bars('Por prioridad', rep.groups.priority)}${bars('Por estado', rep.groups.status)}${bars('Por módulo', rep.groups.module)}${bars('Por desarrollador', rep.groups.developer)}${bars('Resultados de implementación', rep.groups.result)}${bars('Solicitudes por mes', rep.groups.month)}</div>` +
+    `<h2 class="report-section">Distribución</h2><div class="chart-grid donut-grid">${pieChart('Por estado', rep.groups.status, DONUTS.status)}${pieChart('Resultados de implementación', rep.groups.result, DONUTS.result)}${pieChart('Por tipo ITIL', rep.groups.itilType, DONUTS.itilType)}${pieChart('Por prioridad', rep.groups.priority, DONUTS.priority)}</div>` +
+    `<h2 class="report-section">Detalle</h2><div class="chart-grid">${bars('Por módulo', rep.groups.module)}${bars('Por desarrollador', rep.groups.developer)}${bars('Solicitudes por mes', rep.groups.month)}</div>` +
     card('Solicitudes del reporte', table(['Código', 'Título', 'Módulos', 'Estado', 'Tipo ITIL', 'Prioridad', 'Desarrollador', 'Decisión', 'Resultado', 'Issue'], rep.rows.map(x => [`<a class="code" href="#detalle/${esc(x.id)}">${esc(x.id)}</a>`, esc(x.title), esc(x.modules.join(', ')), badge(x.status), esc(x.itilType), priority(x.priority), esc(x.developer), esc(x.decision), esc(x.result), esc(x.issue || '—')]), 'Sin solicitudes para estos filtros.'));
   bindForm('#report-filter', form => { location.hash = `reportes?${new URLSearchParams(Object.entries(collect(form)).filter(([, v]) => v))}`; });
   document.querySelector('#print-report').onclick = () => window.print();
