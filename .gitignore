@@ -3,3 +3,5 @@ backend/data/*
 !backend/data/.gitkeep
 .env
 *.sqlite*
+# Avance que sube tools/subir-avance.cjs (datos de trabajo de cada integrante)
+avance*.json
